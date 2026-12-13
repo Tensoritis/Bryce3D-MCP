@@ -152,3 +152,18 @@ VIEWPORT_BOX = (*_p(592, 305), *_p(955, 577))
 # Empty upper-left part of the viewport, used to deselect.
 VIEWPORT_EMPTY = _p(640, 340)
 STATUS_BOX = (0, 408, 140, 462)
+
+# Preferences box (Edit > Preferences...), measured directly in UI pixels. ----------
+# Each choice is a radio button or check box; a set one shows a red dot or tick.
+PREFS_CHOICES: dict[str, dict[str, Point]] = {
+    "launch": {"default_state": (238, 171), "previous_state": (238, 184)},
+    "create_objects": {"within_view": (238, 236), "at_world_center": (238, 249)},
+}
+PREFS_BOXES: dict[str, Point] = {"image_with_scene": (238, 208),
+                                  "copy_sky_to_new_document": (238, 275)}
+PREFS_OK, PREFS_CANCEL = (418, 312), (399, 312)
+PREFS_PROBES: tuple[Probe, ...] = (
+    ((230, 130), 90, 140),   # gray title bar
+    ((330, 160), 230, 255),  # white body
+    ((300, 314), 90, 140),   # gray footer bar
+)

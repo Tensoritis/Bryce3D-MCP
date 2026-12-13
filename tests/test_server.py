@@ -30,7 +30,7 @@ def test_tool_list(backend):
     assert "br3_presets" in names
     assert {"bryce_connect_bridge", "bryce_disconnect_bridge", "load_file", "save_scene",
             "answer_save_box", "open_lab", "br3_animate", "br3_render_animation"} <= names
-    assert len(names) == 53
+    assert len(names) == 55
 
 
 def test_the_real_mouse_is_never_used_unasked(backend, monkeypatch):

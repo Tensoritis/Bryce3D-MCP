@@ -793,6 +793,28 @@ def br3_open_in_bryce(path: str, confirm: bool = False,
 
 
 @tool
+def br3_resave_in_bryce(path: str, output_name: str, confirm: bool = False,
+                        discard_changes: bool = False) -> list:
+    """Open a scene in the running Bryce and save it again as a NEW .br3 in the
+    output folder. A scene saved on a Mac has its bytes in the other order, which
+    the file tools cannot read; Bryce reads it, and saves it the Windows way, so
+    the copy works with every br3_ tool. It replaces the scene open in Bryce, so
+    pass confirm=true once the user agrees (see br3_render about unsaved work)."""
+    target = _output_path(output_name, "br3")
+
+    def run(c: BryceController):
+        opened = c.open_scene(path, confirm, discard_changes)
+        saved = c.save_scene(target, True, False)
+        try:
+            summary = Br3.load(target).summary()
+            objects = len(summary["objects"])
+        except BryceError as exc:
+            objects = f"not readable: {exc}"
+        return {"opened": opened, "saved": saved, "objects": objects}
+    return _quiet_shot(run)
+
+
+@tool
 def br3_render_result(scene_path: str, export_name: str | None = None) -> list:
     """Return the picture Bryce wrote next to a scene (same name, .bmp): a
     full-resolution real render, read from disk with no screen capture. Bryce has
@@ -926,6 +948,24 @@ def bryce_dialogs() -> str:
 def press_dialog_button(button: str, confirm: bool = False) -> list:
     """Press a button, by its label, on a Windows dialog Bryce has open."""
     return _quiet_shot(lambda c: {"pressed": c.press_dialog_button(button, confirm)})
+
+
+@tool
+def bryce_preferences(launch: Literal["default_state", "previous_state"] | None = None,
+                      image_with_scene: bool | None = None,
+                      create_objects: Literal["within_view", "at_world_center"] | None = None,
+                      copy_sky_to_new_document: bool | None = None) -> list:
+    """Bryce's Preferences box (Edit > Preferences...): read it, or change what is
+    given. launch: start Bryce in its default state or as it was left;
+    image_with_scene: keep the rendered picture with a scene when it is saved and
+    opened; create_objects: new objects inside the view or at the world center;
+    copy_sky_to_new_document: a new document keeps the current sky. Bryce saves
+    these in its Prefs file when it quits. With nothing given it only reads them."""
+    given = {k: v for k, v in (("launch", launch), ("image_with_scene", image_with_scene),
+                               ("create_objects", create_objects),
+                               ("copy_sky_to_new_document", copy_sky_to_new_document))
+             if v is not None}
+    return _with_shot(lambda c: c.preferences(given))
 
 
 # -- files ----------------------------------------------------------------------

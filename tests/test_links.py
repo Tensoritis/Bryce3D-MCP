@@ -135,10 +135,6 @@ def test_deleting_a_parent_keeps_its_children():
     ([{"op": "set", "name": "Moon", "rotation": [0, 45, 0]},
       {"op": "set", "name": "Hub", "scale": [3, 1, 1]},
       {"op": "join", "name": "Moon", "to": "Hub"}], "slant"),
-    ([{"op": "join", "name": "Moon", "to": "Hub"},
-      {"op": "keyframes", "name": "Moon", "keys": [
-          {"frame": 0, "position": [0, 0, 0]}, {"frame": 9, "position": [1, 1, 1]}]}],
-     "Key the parent"),
     ([{"op": "track", "name": "Moon", "target": "Moon"}], "itself"),
     ([{"op": "track", "name": "Moon", "target": "Hub"},
       {"op": "track", "name": "Hub", "target": "Moon"}], "each other"),

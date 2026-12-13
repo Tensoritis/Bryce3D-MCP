@@ -438,7 +438,7 @@ minutes), the rest took seconds to two minutes.
 
 ## Status - read this first
 
-Version 0.17.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
+Version 0.18.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
 in a harness that loads your real `Bryce 3D.exe` and `Axiom.dll` on Linux with stand-ins for
 Windows. **Parts of it have not run on Windows yet; see the table.**
 
@@ -455,7 +455,7 @@ Windows. **Parts of it have not run on Windows yet; see the table.**
 | Light settings | New in 0.7.0. Each was read from the code behind Bryce's Edit Light window, and lights saved by Bryce read back as new lights do in Bryce (white, intensity 25). Where Bryce saved separate color and intensity records for a light (seen once, on a scene's sun), they match the values read from the light. Light gels and the light radius and shadow ambience values that animations can drive are not covered. **Not rendered** |
 | Picture textures | New in 0.9.0. The picture format was read from Bryce's graphics library: its tutorial pictures and interface art decode with correct colors and readable text, and pictures written here decode back exactly. A picture stored in a scene Bryce itself saved (64 x 64), decoded and written again, matches **byte for byte**, size record included. **Not rendered**, so how `repeat` looks on a surface is unconfirmed |
 | Terrain Editor tools | New in 0.10.0. Read instruction by instruction and checked here for behavior on Bryce's mountain presets. **Not compared with Bryce's editor** on the same terrain, and the drag direction of two-way buttons is a choice made here |
-| Document and render settings | New in 0.11.0. Matched field by field to the code with which Bryce loads them and to its Render Options menu, and the settings of ten saved scenes read correctly. **Changed settings have not been opened in Bryce**, except the 360 panorama render (0.17.0), which rendered as a panorama. Capturing the rendered picture is only measured for the default size |
+| Document and render settings | New in 0.11.0. Matched field by field to the code with which Bryce loads them and to its Render Options menu, and the settings of ten saved scenes read correctly. **Changed settings have not been opened in Bryce**, except the 360 panorama render (0.18.0), which rendered as a panorama. Capturing the rendered picture is only measured for the default size |
 | Camera including bank | Reading matches a real render within 1.7 pixels. Writing and bank **rendered**: a negative bank raises the right end of the horizon |
 | Textures from the `texture` operation | **Rendered** (water ripples, rock color) after the 0.5.1 fix: each texture link needs its type marker |
 | Texture scale and wrapping | New in 0.8.0. Read from Bryce's mapping code: the coordinate is multiplied by the scale, so bigger numbers repeat more often. The 11 wrapping modes follow the order in Bryce's help file, which agrees with what the code computes for each. All of Bryce's own textures read as world space with no offset or rotation. Colors are stored blue first (checked with the wood and desert textures). **No edited texture has been rendered.** Which of the four color sets a given texture draws with depends on how it is built |
@@ -468,10 +468,10 @@ Windows. **Parts of it have not run on Windows yet; see the table.**
 | Movement between keys | **Changed in 0.14.0:** earlier versions moved positions in straight lines, which Bryce does not. Checked against the values Bryce saved at its time marker in the animated scenes on the Bryce CD: all of more than 400 in-between positions agree to within a millionth of a file unit. Straight blending agrees for the field of view, a lamp's brightness, a material color, the sky and sun colors and numbers tested (in one or a few cases each) and 4 of 5 camera angles (the fifth lies outside both of its keys). The sun's direction agrees in both cases. **Object rotation is only partly settled:** it agrees exactly in 3 poses from 2 scenes, but differs by 0.2 to 85 degrees in 3 other scenes, and why is not known. Lamp color and the local origin had no in-between case; the origin uses the position rule because its records are laid out the same way |
 | Camera, sun, sky, material and lamp keys | Written into the records Bryce itself keeps for them (lamp records are built here; where the CD's scenes attach lamp records agrees in all 40 cases). **Keys made here have not been played in Bryce** |
 | Path objects and `follow_path` | The record was read from Bryce's 30 path presets, which all load and can be followed. **Changed in 0.14.0:** the curve between path points was read from Bryce's code. In two CD scenes, objects on Bryce's own path link sit within 0.00002 file units of that curve; the bounding boxes Bryce saved agree with it, including the effect of tension (one box is about 0.003 off on one side). How far along the path Bryce puts a follower agrees to about 0.03% of its length. Continuity and bias were read from code only, with no saved case. **Fixed in 0.15.0:** paths made here were drawn wrongly in Bryce because of a damaged value copied from one preset; the corrected record has not been opened in Bryce |
-| Create palette variants, 2D face | New in 0.17.0. Bryce 3D made one of each in a live session and saved it; the stretch of each variant was read from the scene. Stretched cube, ellipsoid, tuboid and brickoid made here **rendered in Bryce** as expected. Reading scenes Bryce made with these variants now gives their true size (earlier versions reported the plain shape's) |
-| Object Attributes, motion modes | New in 0.17.0. Each switch was set alone in Bryce on a fresh cube (motion modes on four animated cubes), saved and compared. A hidden sphere made here **did not render in Bryce**, as it should. The other switches have not been opened in Bryce. Families are not covered |
-| Torus thickness, light gels | New in 0.17.0. Found the same way (Edit Torus at three values; a red Simple&Fast Texture Gel). A thin torus and a red gel made here **rendered in Bryce** |
-| Edit palette operations (align, randomize, replicate, land, snap, convert) | New in 0.17.0. Built from the existing move, copy and size code, measured on each object's real outline. Distributed, landed and replicated objects **rendered in Bryce** where expected |
+| Create palette variants, 2D face | New in 0.18.0. Bryce 3D made one of each in a live session and saved it; the stretch of each variant was read from the scene. Stretched cube, ellipsoid, tuboid and brickoid made here **rendered in Bryce** as expected. Reading scenes Bryce made with these variants now gives their true size (earlier versions reported the plain shape's) |
+| Object Attributes, motion modes | New in 0.18.0. Each switch was set alone in Bryce on a fresh cube (motion modes on four animated cubes), saved and compared. A hidden sphere made here **did not render in Bryce**, as it should. The other switches have not been opened in Bryce. Families are not covered |
+| Torus thickness, light gels | New in 0.18.0. Found the same way (Edit Torus at three values; a red Simple&Fast Texture Gel). A thin torus and a red gel made here **rendered in Bryce** |
+| Edit palette operations (align, randomize, replicate, land, snap, convert) | New in 0.18.0. Built from the existing move, copy and size code, measured on each object's real outline. Distributed, landed and replicated objects **rendered in Bryce** where expected |
 | Linking, tracking, native path link | New in 0.16.0. Read from Mac-saved CD scenes (see [Linking and tracking](#linking-and-tracking)). **Not opened in Bryce** |
 | Frame-by-frame animation | Frames and previews tested here. Rendering a series is tested against a stand-in only |
 | Saving and loading | Save-box detection works on real pictures. The Save As and load steps are **not tried live** |
@@ -832,13 +832,15 @@ Nothing here uses your mouse or keyboard. Keep a saved copy of any scene you car
 
 Not everything in Bryce 3D is covered by the file tools:
 
-- Not every Bryce 3D feature can be driven from files. Known gaps: the twist of path
-  points; keys on sky switches, texture settings and light settings other than color and
-  intensity; keys on a joined object; families; the 2D Picture Object; Bryce's camera
-  memory dots; the Preferences file; the Deep Texture Editor (see below). Some of these
+- Not every Bryce 3D feature can be driven from files. Known gaps: keys on sky switches,
+  texture settings and light settings other than color and intensity; the Deep Texture
+  Editor (see below). New in 0.18.0: families and family colours (attributes op),
+  Pict Objects (pict_object op), camera memory dots (memory_dot op), keys on joined
+  objects, Bryce's Preferences box (bryce_preferences tool) and Mac-saved scenes
+  (br3_resave_in_bryce tool, which has Bryce re-save them the Windows way). Some of these
   can be reached by clicking through the bridge. This list may not be complete.
-- Object presets saved on a Mac (all 31 in `Rocks&Trees.obp`) cannot be inserted yet, and
-  scenes saved on a Mac cannot be read.
+- Object presets saved on a Mac (all 31 in `Rocks&Trees.obp`) cannot be inserted by the
+  file tools; insert them with insert_library_object and save the scene.
 - A procedural texture's noise types, filters and the way its parts are combined cannot
   be edited.
 - Inside the Labs, the agent works by looking and clicking; there are no per-control tools.

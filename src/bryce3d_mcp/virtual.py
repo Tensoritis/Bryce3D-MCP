@@ -44,6 +44,14 @@ class BridgeBackend:
             found = None
         if found:
             return left + found[0], top + found[1]
+        # The bridge's picture can hold other windows drawn over Bryce, which hides
+        # the interface's edges; the Windows backend's own picture of Bryce may not.
+        try:
+            self.base._locate()
+            if getattr(self.base, "_origin_source", None) == "detected":
+                return self.base._origin
+        except (BryceError, AttributeError, OSError):
+            pass
         return (left + max(0, (right - left - layout.UI_WIDTH) // 2),
                 top + max(0, (bottom - top - layout.UI_HEIGHT) // 2))
 

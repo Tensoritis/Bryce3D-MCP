@@ -72,6 +72,14 @@ OPERATIONS = {
                 "the picture to each face; the other names are those of texture_edit. "
                 "The picture is stored inside the scene, at most 1024 pixels a side. "
                 "Preview does not show it."),
+    "pict_object": (("path",), ("name", "position", "height", "rotation"),
+                    "Bryce's Pict Object (the Create palette's picture tool): a 2D face "
+                    "showing your picture file, cut out by its transparency (alpha), "
+                    "as Bryce makes it: the picture on the color, ambient_color and "
+                    "transparency channels. It stands upright facing -z, height "
+                    "(default 20.48) tall and as wide as the picture's shape; give it "
+                    "rotation, or track the camera with the track op, to face the "
+                    "camera. Needs a 2D face in the template file."),
     "path": (("points",), ("name", "closed", "smooth"),
              "Add a Bryce path object through points [[x,y,z],...] in Bryce units. closed "
              "makes a loop. smooth (true) saves many points along an even, loop-free curve "
@@ -131,14 +139,18 @@ OPERATIONS = {
                 "The template file must hold the new kind."),
     "attributes": (("name",), ("hidden", "locked", "show_as_box", "show_origin",
                                "trajectory", "handles", "tangents", "ribbon",
-                               "align_to_path", "motion"),
+                               "align_to_path", "motion", "family", "family_color"),
                    "Bryce's Object Attributes box. true/false: hidden (not rendered), "
                    "locked (cannot be picked or moved in Bryce), show_as_box, show_origin "
                    "(origin handle); trajectory hidden, selected (default) or always, "
                    "with true/false handles (default true), tangents, ribbon; "
                    "align_to_path turns it to face along its motion (Bryce's Align). "
                    "motion one_shot (default), circular, pendulum or repeat sets how an "
-                   "animated object's keys play past their end (needs keyframes)."),
+                   "animated object's keys play past their end (needs keyframes). "
+                   "family 1-25 is Bryce's Family box: the square counted row by row "
+                   "(1 is the Default Family, 2-25 Bryce's Family 2-25); family_color "
+                   "\"#rrggbb\" changes the wireframe colour (default the square's). "
+                   "br3_info lists the families. Bryce does not save family names."),
     "torus": (("name", "radius"), (),
               "Bryce's Edit Torus box: radius 1 (a thin ring) to 512 (the hole closes); "
               "256 is the default."),
@@ -158,6 +170,14 @@ OPERATIONS = {
                "Move or aim the render camera. heading 0 looks along +z, 90 along +x; "
                "pitch is positive upwards; bank tilts the picture (positive makes the "
                "horizon drop on the right); fov is in degrees across the picture's diagonal."),
+    "memory_dot": (("dot",), ("action", "view", "position", "heading", "pitch", "bank",
+                              "look_at", "fov"),
+                   "Bryce's memory dots, the seven saved camera views under the top "
+                   "(default view) dot. action store (default) saves the Camera View in "
+                   "dot 1-7, or the Director's View with view \"director\"; position, "
+                   "heading, pitch, bank, look_at and fov change the stored view as in "
+                   "camera. clear empties the dot; recall makes its view the camera. "
+                   "br3_info lists the dots under memory_dots."),
     "document": ((), ("size", "antialiasing", "optimisation", "render_type",
                       "report_render_time"),
                  "Picture size and render settings, saved in the scene. size is [width, "
@@ -166,7 +186,7 @@ OPERATIONS = {
                  "768x512. antialiasing off, normal or fine_art (slow); optimisation "
                  "(spatial) off, low or high; render_type normal, mask, distance, "
                  "altitude or panorama (Bryce's 360 Panorama Render). Preview keeps its own size."),
-    "keyframes": ((), ("name", "keys", "target", "curve", "duration"),
+    "keyframes": ((), ("name", "keys", "target", "curve", "duration", "in_parent"),
                   "Animate on Bryce's own timeline. target is object (default), camera, "
                   "sun, sky, material or light; object, material and light also need "
                   "name. keys is a list like "
@@ -188,7 +208,11 @@ OPERATIONS = {
                   '[[time, progress], ..., [1, 1]] from [0, 0], both 0 to 1, each '
                   'optionally "smooth" (default) or "straight"; or one of these per '
                   'channel, {"position": "ease"}. Give curve without keys to reshape '
-                  "existing motion. As in Bryce, position moves on a smooth curve through "
+                  "existing motion. An object joined to another is keyed in scene terms "
+                  "while its parent stands still (Bryce stores the keys inside the "
+                  "parent, so animation lists them there); in_parent true gives keys "
+                  "already measured in the parent, which also works when the parent "
+                  "moves. As in Bryce, position moves on a smooth curve through "
                   "all its keys (with only two keys it runs straight but starts and ends "
                   "faster than its middle; three or more keys can swing wide at a turn), "
                   "rotation turns smoothly from key to key, and other settings change "
@@ -210,6 +234,29 @@ OPERATIONS = {
             "halo_rings, illusion, moon_image, moon_phase, stars, comets. Which numbers "
             "show depends on the mode."),
 }
+
+
+def _pict_object(scene, library, sources, fields) -> dict:
+    """A 2D face with a picture on it, the way Bryce's Pict Object tool makes one."""
+    path = fields["path"]
+    image = picture.load(path)
+    height = fields.get("height", 20.48)
+    if isinstance(height, bool) or not isinstance(height, (int, float)) or not 0 < height < 1e5:
+        raise BryceError("height must be a positive number of Bryce units")
+    width = height * image.size[0] / image.size[1]
+    label = os.path.splitext(os.path.basename(path))[0]
+    settings = {"size": [width, height, height],
+                "position": fields.get("position", [0.0, height / 2, 0.0])}
+    if "rotation" in fields:
+        settings["rotation"] = fields["rotation"]
+    info = scene.add_object("upright_face", name=fields.get("name") or "2D Face 1",
+                            library=library, **settings)
+    name = info["name"]
+    scene.set_material(name, {"diffuse": 1.0, "ambient": 0.1965, "specular": 0.0,
+                              "transparency": 0.0}, library)
+    scene.set_picture(name, image, ["color", "ambient_color", "transparency"],
+                      sources=(library, sources.donor("Tutorial.obp")), label=label)
+    return scene.describe(*scene.find(name))
 
 
 def describe() -> dict:
@@ -346,6 +393,8 @@ def _run(scene: Br3, op: str, fields: dict, sources: _Sources):
             fields.pop("name"), picture.load(path), fields.pop("channels", None),
             sources=(library, sources.donor("Tutorial.obp")),
             label=os.path.splitext(os.path.basename(path))[0], **fields)
+    if op == "pict_object":
+        return _pict_object(scene, library, sources, fields)
     if op == "path":
         return scene.add_path(
             fields["points"], fields.get("name"), bool(fields.get("closed", False)),
@@ -399,6 +448,8 @@ def _run(scene: Br3, op: str, fields: dict, sources: _Sources):
         return {"terrain": name, "grid": size}
     if op == "camera":
         return {"camera": scene.set_camera(**fields)}
+    if op == "memory_dot":
+        return {"memory_dots": scene.set_memory_dot(**fields)}
     if op == "sun":
         return {"sun": scene.set_sun(**fields)}
     settings, switches = fields.get("settings"), fields.get("switches")

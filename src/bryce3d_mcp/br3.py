@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import struct
 
-from . import heightfield, keyframes, links, motion, objattrs, picture, settings_anim, trimesh
+from . import heightfield, keyframes, links, motion, objattrs, picture, settings_anim, trimesh, views
 from . import curve as curves
 from .ccmf import CompositeFile
 from .errors import BryceError
@@ -131,6 +131,8 @@ _PALETTE_VARIANTS = {
     "water_plane": ("plane", (0.4, 0, 0, 0, 1, 0, 0, 0, 0.4)),
     "cloud_plane": ("plane", (0.4, 0, 0, 0, 1, 0, 0, 0, 0.4)),
     "ground_plane": ("plane", (0.8, 0, 0, 0, 1, 0, 0, 0, 0.8)),
+    # The face of a Pict Object: a 2D face stood up to face -z.
+    "upright_face": ("2d_face", (1, 0, 0, 0, 0, -1, 0, 1, 0)),
 }
 _PLANE_HEIGHTS = {"water_plane": 10.24, "cloud_plane": 40.96, "ground_plane": 0.02}
 PALETTE_KINDS = {"stone": "mesh", "symmetrical_lattice": "lattice",
@@ -378,12 +380,14 @@ def euler_from_quaternion(q) -> tuple[float, float, float]:
     return tuple(math.degrees(a) for a in (rx, ry, rz))
 
 
-_SAVED_ON_MAC = ("this model was saved on a Mac, with its bytes in the "
-                 "other order; reading those is not supported yet")
+_SAVED_ON_MAC = ("this was saved on a Mac, with its bytes in the other order, which "
+                 "the file tools do not read. Bryce itself reads it: use "
+                 "br3_resave_in_bryce to get a Windows copy of a scene, or insert a "
+                 "Mac object preset with insert_library_object and save the scene")
 
 
 class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
-          objattrs.ObjectAttributes):
+          objattrs.ObjectAttributes, views.MemoryDots):
     UNIT = UNIT
 
     def __init__(self, composite: CompositeFile) -> None:
@@ -1658,15 +1662,61 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
 
     def set_keyframes(self, name: str | None = None, keys: list | None = None,
                       duration: float | None = None, library: "Br3 | None" = None,
-                      target: str = "object", curve=None) -> dict:
+                      target: str = "object", curve=None, in_parent: bool = False) -> dict:
         """Give an object or a setting its keys and time curve. All or nothing: the
-        work is done on a copy, so a refused request leaves the scene as it was."""
+        work is done on a copy, so a refused request leaves the scene as it was.
+        The keys of an object joined to another are given in scene terms and
+        measured into the parent, as Bryce stores them, while the parent stands
+        still; in_parent true gives them already measured in the parent."""
+        if not isinstance(in_parent, bool):
+            raise BryceError("in_parent must be true or false")
         work = Br3.from_bytes(self.data)
-        result = work._set_keyframes(name, keys, duration, library, target, curve)
+        result = work._set_keyframes(name, keys, duration, library, target, curve,
+                                     in_parent)
         self.__dict__.update(work.__dict__)
         return result
 
-    def _set_keyframes(self, name, keys, duration, library, target, curve) -> dict:
+    def _keys_into_parent(self, ref, wanted: dict) -> dict:
+        """Keys given in scene terms, measured in the frame of the object's parent:
+        Bryce keeps a joined object's keys there."""
+        above = self.parent_of(ref)
+        while above is not None:
+            if self.animated_channels(above) or self.rides_path(above):
+                raise BryceError(
+                    f"{self._name(self.parent_of(ref))!r} (or what it is joined to) "
+                    "moves, so scene keys cannot be measured into it; give the keys "
+                    "measured in the parent with in_parent true")
+            above = self.parent_of(above)
+        outer, shift = self.frame_around(ref)
+        parts = links.split(outer)
+        if parts is None or parts[0][0] < 0:
+            raise BryceError("the parent is slanted or mirrored; give the keys measured "
+                             "in the parent with in_parent true")
+        sizes, turn = parts
+        even = max(sizes) - min(sizes) <= 1e-6 * max(sizes)
+        if not even and ("rotation" in wanted or "scale" in wanted):
+            raise BryceError("the parent is stretched unevenly, so turns and sizes "
+                             "cannot be measured into it exactly; give the keys "
+                             "measured in the parent with in_parent true")
+        back = links.inverse(outer)
+        unturn = [list(col) for col in zip(*turn)]
+        out = {}
+        for channel, by_frame in wanted.items():
+            out[channel] = {}
+            for frame, value in by_frame.items():
+                if channel == "position":
+                    local = links.times([v / UNIT - s for v, s in zip(value, shift)], back)
+                    value = tuple(v * UNIT for v in local)
+                elif channel == "rotation":
+                    rows = _matmul(rotation_matrix(quaternion_from_euler(value)), unturn)
+                    value = euler_from_quaternion(quaternion_from_matrix(rows))
+                else:
+                    value = tuple(v / sizes[0] for v in value)
+                out[channel][frame] = value
+        return out
+
+    def _set_keyframes(self, name, keys, duration, library, target, curve,
+                       in_parent=False) -> dict:
         """Replace the keys of the channels named in `keys`, a list such as
         [{"frame": 0, "position": [x, y, z]}, {"time": 2, "position": [...],
         "rotation": [...]}]. A channel given once stops being animated."""
@@ -1687,10 +1737,9 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             raise BryceError("an object track needs the object's name")
         kind, ref = self.find(name)
         parent = self.parent_of(ref)
-        if parent is not None:
-            raise BryceError(f"{name!r} is joined to {self._name(parent)!r}, so keys of "
-                             "its own would be measured inside it, which is not "
-                             "supported yet. Key the parent, or unjoin it first")
+        if in_parent and parent is None:
+            raise BryceError(f"{name!r} is not joined to anything, so in_parent does "
+                             "not apply")
         if not keys and curve is None:
             raise BryceError("give keys, a curve, or both")
         keys = keys or []
@@ -1723,6 +1772,8 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                 wanted[channel][frame] = value
         if not wanted and not self.animated_channels(ref):
             raise BryceError("a curve needs a channel with two keys or more")
+        if parent is not None and not in_parent:
+            wanted = self._keys_into_parent(ref, wanted)
 
         if wanted and not self.animated_channels(ref):
             # Fold away the local offset and make sure there is a position track.
@@ -3000,4 +3051,11 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         other = self.camera("perspective")
         if other != result["camera"]:
             result["camera_view"] = other   # differs until set_camera aligns the two
+        families = self.family_members()
+        if families:
+            result["families"] = {str(k): v for k, v in sorted(families.items())}
+        if self._camera_key("dot1") is not None:
+            dots = {n: v for n, v in self.memory_dots().items() if v is not None}
+            if dots:
+                result["memory_dots"] = dots
         return result

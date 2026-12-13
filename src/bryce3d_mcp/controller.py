@@ -150,6 +150,66 @@ class BryceController:
                        "Object Attributes stayed open; Bryce may have rejected a value")
         self.backend.sleep(0.4)
 
+    # -- preferences ----------------------------------------------------------------
+    def _marked(self, point) -> bool:
+        """A red dot or tick near `point`: a set radio button or check box."""
+        x, y = point
+        image = self.backend.grab((x - 4, y - 4, x + 5, y + 5)).convert("RGB")
+        return sum(1 for p in image.getdata() if p[0] > 150 and p[1] < 90 and p[2] < 90) >= 3
+
+    def _press(self, point) -> None:
+        """Bryce's own buttons need the pointer over them before the press."""
+        self.backend.move(*point)
+        self.backend.sleep(0.4)
+        self.backend.click(*point)
+        self.backend.sleep(0.4)
+
+    def _read_preferences(self) -> dict:
+        out = {}
+        for name, options in layout.PREFS_CHOICES.items():
+            chosen = [o for o, point in options.items() if self._marked(point)]
+            out[name] = chosen[0] if len(chosen) == 1 else None
+        for name, point in layout.PREFS_BOXES.items():
+            out[name] = self._marked(point)
+        if None in out.values():
+            raise UnexpectedScreen("the Preferences box could not be read")
+        return out
+
+    def preferences(self, settings: dict) -> dict:
+        """Read, and change, Bryce's Preferences box (Edit > Preferences...). Bryce
+        keeps these for the next session in its Prefs file when it quits."""
+        for name, value in settings.items():
+            if name in layout.PREFS_CHOICES:
+                if value not in layout.PREFS_CHOICES[name]:
+                    raise BryceError(f"{name} is one of "
+                                     f"{', '.join(layout.PREFS_CHOICES[name])}")
+            elif name in layout.PREFS_BOXES:
+                if not isinstance(value, bool):
+                    raise BryceError(f"{name} must be true or false")
+            else:
+                raise BryceError(f"unknown preference {name!r}")
+        prefs_open = lambda: self._matches(layout.PREFS_PROBES)
+        if not prefs_open():
+            self.command("Edit/Preferences...")
+        self._wait_for(prefs_open, "the Preferences box did not open")
+        self.backend.sleep(0.3)
+        before = self._read_preferences()
+        for name, value in settings.items():
+            if before[name] == value:
+                continue
+            point = (layout.PREFS_CHOICES[name][value] if name in layout.PREFS_CHOICES
+                     else layout.PREFS_BOXES[name])
+            self._press(point)
+        after = self._read_preferences()
+        wrong = sorted(n for n, v in settings.items() if after[n] != v)
+        if wrong:
+            self._press(layout.PREFS_CANCEL)
+            raise UnexpectedScreen(f"Bryce did not take {', '.join(wrong)}; nothing changed")
+        self._press(layout.PREFS_OK if settings else layout.PREFS_CANCEL)
+        self._wait_for(lambda: not prefs_open(), "the Preferences box stayed open")
+        return {"preferences": after, "changed": sorted(n for n in settings
+                                                         if before[n] != after[n])}
+
     # -- libraries and materials ----------------------------------------------------
     def apply_material(self, category: str = "simple&fast", row: int = 0, column: int = 0) -> None:
         key = category.lower()
