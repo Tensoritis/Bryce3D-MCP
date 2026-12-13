@@ -42,6 +42,7 @@ _SHORTEST_KEY = 48
 MAX_KEYS = 1000
 STRAIGHT, SPLINE, DIRECTION, TURN = "straight", "spline", "direction", "turn"
 _BLENDS = {"Obj_ePosition": SPLINE, "Obj_eOrigin": SPLINE, "Obj_eOrient": TURN,
+           "Btx_eTrnRot": TURN,
            "SunL_eSunVctr": DIRECTION}
 
 

@@ -16,7 +16,7 @@ from . import curve as curves
 from . import keyframes
 from .errors import BryceError
 
-TARGETS = ("object", "camera", "sun", "sky", "material", "light")
+TARGETS = ("object", "camera", "sun", "sky", "material", "light", "texture")
 # Where a track's number sits in its owner's record.
 _MATERIAL_ORDER = (
     "Mat_eDiffuseC", "Mat_eAmbientC", "Mat_eSpecularC", "Mat_eSpecExp", "Mat_eTransC",
@@ -174,6 +174,10 @@ class SettingAnimation:
         """The record types a new track type must follow: Bryce lists a track's
         type before the type of whatever owns it."""
         names = list(self._classes)
+        if class_name.startswith("Btx_"):        # Bryce lists them before the materials
+            first = next((i for i, n in enumerate(names)
+                          if n.startswith("Mat_") or n == "C3dBaseMaterial"), len(names))
+            return names[:first]
         first_owner = next((i for i, n in enumerate(names) if n.endswith(("Light", "LightType"))),
                            names.index(owner_class))
         return names[:first_owner]

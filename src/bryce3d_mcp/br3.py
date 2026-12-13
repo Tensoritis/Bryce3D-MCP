@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import struct
 
-from . import heightfield, keyframes, links, motion, objattrs, picture, settings_anim, trimesh, views
+from . import deeptex, heightfield, keyframes, links, motion, objattrs, picture, settings_anim, trimesh, views
 from . import curve as curves
 from .ccmf import CompositeFile
 from .errors import BryceError
@@ -154,6 +154,8 @@ _TAG_CLASS = {
     "cubelght": "C3dCubeLight", _GROUP_TAG: _GROUP,
     motion.PATH_TAG: motion.PATH_CLASS,
 }
+_LIGHT_KINDS = {_TAG_CLASS[KINDS[kind]]: kind for kind in
+                ("radial_light", "spot_light", "square_spot_light", "parallel_light")}
 _NEVER_LINKED = frozenset((
     _LIST, _ROOT, "CPresetDescr", "objpresetdesc", "matprevcimage", "objprevcimage",
     "skyprevcimage", "brycedocset"))
@@ -246,6 +248,10 @@ _TEXTURE_SCALE = 276          # three doubles in a texture record, one per axis
 # one branch of Bryce's mapping code; the order is the one in Bryce's help file and
 # agrees with what each branch computes. Rotation is a quaternion, like an object's.
 _TEXTURE_MAPPING, _TEXTURE_OFFSET, _TEXTURE_TURN = 268, 300, 324
+# Where a texture record links the tracks that animate its placement (found in
+# Bryce's sample animations, saved again by Bryce on Windows).
+TEXTURE_TRACK_SLOTS = {"Btx_eMapping": 356, "Btx_eTrnScale": 360, "Btx_eTrnOffset": 364,
+                       "Btx_eTrnRot": 368}
 TEXTURE_MAPPINGS = (
     "object_space", "world_space", "parametric", "parametric_scaled", "world_top",
     "spherical", "cylindrical", "reflection_map", "random", "object_top", "object_front")
@@ -494,6 +500,16 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         self._row(ref)
         if name == _LIST:
             return [(20 + 16 * i, item[1]) for i, item in enumerate(self._list_items(ref))]
+        if name == "C3dTexture":                 # only its animation tracks
+            payload = self._payload(ref)
+            out = []
+            for offset in TEXTURE_TRACK_SLOTS.values():
+                value = struct.unpack_from("<I", payload, offset)[0] \
+                    if offset + 4 <= len(payload) else 0
+                found = [n for n in self._ids.get(value, ()) if n.startswith("Btx_")]
+                if value > 0xFFFF and found:
+                    out.append((offset, (found[0], value)))
+            return out
         # A stored picture is compressed data: nothing in it is a link.
         if name in (_ROOT, links.TRACK_LIST, "C3dTexture", "C3dCImage") or not (name.startswith("C3d")
                                                  or name == "CPictTexture"):
@@ -749,6 +765,9 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         details["color_sets"] = [
             ["#" + payload[start + 4 * i:start + 4 * i + 3][::-1].hex() for i in range(3)]
             for start in _TEXTURE_COLOUR_SETS]
+        deep = deeptex.describe(payload)
+        if deep is not None:
+            details["deep"] = deep
         return details
 
     def _procedural_textures(self, name: str, channels: list[str] | None) -> set[Ref]:
@@ -841,6 +860,21 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             for where, data in todo:
                 self._write(ref, where, data)
         return self.material(self.find(name)[1])
+
+    def deep_texture(self, name: str, channels: list[str] | None = None, **settings) -> dict:
+        """Change a procedural texture the way Bryce's Deep Texture Editor does:
+        components, blends, and each component's noise, phase, filter, colour mode,
+        colours and outputs. A texture shared by several channels changes in all."""
+        settings = {k: v for k, v in settings.items() if v is not None}
+        if not settings:
+            raise BryceError("give at least one of components, blend, component or "
+                             "combination")
+        refs = self._procedural_textures(name, channels)
+        planned = [(ref, deeptex.apply(self._payload(ref), _colour, **settings))
+                   for ref in sorted(refs)]
+        for ref, payload in planned:
+            self._write(ref, 0, payload)
+        return {self._texture_name(ref): deeptex.describe(payload) for ref, payload in planned}
 
     def scale_texture(self, name: str, factor, channels: list[str] | None = None) -> dict:
         """Multiply the scale numbers of the textures on an object's material."""
@@ -1366,6 +1400,8 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         """A material key repeats its channel's block of the material record:
         texture kind, texture and flags, with the value 28 bytes in. Volume colour
         and refraction have no block."""
+        if channel.class_name == "Btx_eTrnRot":
+            return bytes(36)
         block = MATERIAL_CHANNELS.get(channel.name, (None,))[0]
         if not channel.class_name.startswith("Mat_") or block is None:
             return b""
@@ -1403,11 +1439,56 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             self._write(key, _LIGHT_INTENSITY, struct.pack("<d", *v))
 
         make = settings_anim.Channel
-        return [make("color", "Light_C", [light], _VALUE, "f", 3, colour,
-                     settings_anim.hex_colour, settings_anim.LIGHT_SLOTS["Light_C"]),
-                make("intensity", "Light_Int", [light], _VALUE, "d", 1, intensity,
-                     lambda v: round(v[0] * _INTENSITY_STEP, 2),
-                     settings_anim.LIGHT_SLOTS["Light_Int"])]
+        out = [make("color", "Light_C", [light], _VALUE, "f", 3, colour,
+                    settings_anim.hex_colour, settings_anim.LIGHT_SLOTS["Light_C"]),
+               make("intensity", "Light_Int", [light], _VALUE, "d", 1, intensity,
+                    lambda v: round(v[0] * _INTENSITY_STEP, 2),
+                    settings_anim.LIGHT_SLOTS["Light_Int"])]
+        kind = _LIGHT_KINDS.get(light[0])
+        if kind in _SOFT_EDGES:
+            form, records = _SOFT_EDGES[kind]
+            size = struct.calcsize(form)
+            for i, record in enumerate(records):
+                def soft(key, v, at=_EDGE_SOFTNESS + i * size, form=form):
+                    self._write(key, at, struct.pack(form, *v))
+                label = "edge_softness" + ("" if len(records) == 1 else "_" + "xy"[i])
+                out.append(make(label, record, [light], _VALUE, form[1], 1, soft,
+                                lambda v: round(v[0] * _SOFTNESS_STEP, 2),
+                                _EDGE_SOFTNESS + len(records) * size + 4 * i))
+        return out
+
+    def _texture_owners(self, name: str) -> list:
+        """The procedural textures on an object's material."""
+        material = self._own_material(name)
+        return sorted({ref for ref in self._textures(material).values()
+                       if self.texture_scale_of(ref) is not None})
+
+    def _texture_channels(self, owners: list) -> list:
+        if not owners:
+            return []
+        make = settings_anim.Channel
+
+        def writer(offset, shape):
+            def cache(key, v):
+                self._write(key, offset, struct.pack(shape, *v))
+            return cache
+        return [
+            make("scale", "Btx_eTrnScale", owners, _VALUE, "d", 3,
+                 writer(_TEXTURE_SCALE, "<3d"), lambda v: [round(n, 5) + 0.0 for n in v],
+                 TEXTURE_TRACK_SLOTS["Btx_eTrnScale"]),
+            make("offset", "Btx_eTrnOffset", owners, _VALUE, "d", 3,
+                 writer(_TEXTURE_OFFSET, "<3d"), lambda v: [round(n, 5) + 0.0 for n in v],
+                 TEXTURE_TRACK_SLOTS["Btx_eTrnOffset"]),
+            make("rotation", "Btx_eTrnRot", owners, _VALUE, "d", 4,
+                 writer(_TEXTURE_TURN, "<4d"),
+                 lambda v: [round(n, 2) + 0.0 for n in euler_from_quaternion(v)],
+                 TEXTURE_TRACK_SLOTS["Btx_eTrnRot"])]
+
+    def _texture_present(self, owners: list) -> dict:
+        payload = self._payload(owners[0])
+        return {"scale": struct.unpack_from("<3d", payload, _TEXTURE_SCALE),
+                "offset": struct.unpack_from("<3d", payload, _TEXTURE_OFFSET),
+                "rotation": struct.unpack_from("<4d", payload, _TEXTURE_TURN)}
 
     def _every_object(self):
         waiting = list(self._objects())
@@ -1429,6 +1510,11 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             material = self._linked(ref, _MATERIAL)
             if material is not None:
                 yield "material", self._name(ref), self._material_channels(material)
+                textures = [t for t in self._textures(material).values()
+                            if t[0] == "C3dTexture"
+                            and any(self._linked(t, c) for c in TEXTURE_TRACK_SLOTS)]
+                if textures:
+                    yield "texture", self._name(ref), self._texture_channels(sorted(set(textures)))
             if ref[0].endswith(("Light", "LightType")):
                 yield "light", self._name(ref), self._light_channels(ref)
 
@@ -1447,6 +1533,11 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                 if not kind.endswith("light"):
                     raise BryceError(f"{name!r} is not a light")
                 channels = self._light_channels(ref)
+            elif target == "texture":
+                owners = self._texture_owners(name)
+                if not owners:
+                    raise BryceError(f"{name!r} has no procedural texture to animate")
+                channels = self._texture_channels(owners)
             else:
                 channels = self._material_channels(self._own_material(name))
         if not channels:
@@ -1474,11 +1565,22 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         if fields is None:
             fields = {c: c for c in channels}
         _, _, (old_duration, fps, now, *_) = self._timeline_floats()
+        present = {}
         if target == "light":
             ref = self.find(name)[1]
             shown = self.light(self.find(name)[0], ref)
             present = {"color": _colour(shown["color"], "color"),
                        "intensity": (shown["intensity"] / _INTENSITY_STEP,)}
+            soft = shown.get("edge_softness")
+            if soft is not None:
+                values = soft if isinstance(soft, list) else [soft]
+                names = ["edge_softness"] if len(values) == 1 else ["edge_softness_x",
+                                                                    "edge_softness_y"]
+                present.update({n: (v / _SOFTNESS_STEP,) for n, v in zip(names, values)})
+                if len(values) == 2:
+                    fields = {**fields, "edge_softness": None}
+        elif target == "texture":
+            present = self._texture_present(self._texture_owners(name))
         else:
             ref = None
 
@@ -1492,6 +1594,12 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                                  f"{', '.join(unknown)}; use {', '.join(fields)}")
             frame = self._moment(item, fps, f"key {number}")
             values = {k: v for k, v in item.items() if k in fields}
+            if fields.get("edge_softness", "") is None and "edge_softness" in values:
+                both = values.pop("edge_softness")
+                both = both if isinstance(both, (list, tuple)) else [both, both]
+                if len(both) != 2:
+                    raise BryceError("edge_softness is one number or [x, y]")
+                values.update({"edge_softness_x": both[0], "edge_softness_y": both[1]})
             if not values:
                 raise BryceError(f"key {number} sets nothing")
             slot = by_frame.setdefault(frame, {})
@@ -1502,7 +1610,7 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
 
         if target == "material":
             self._follow_with_ambient(name, by_frame)
-        named = {fields[k] for values in by_frame.values() for k in values}
+        named = {fields.get(k) or k for values in by_frame.values() for k in values}
         if isinstance(curve, dict):
             stray = sorted(set(curve) - set(channels))
             if stray:
@@ -1521,7 +1629,7 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             self.set_camera()          # fold away offsets and align both cameras
         for channel_name in named:
             if self._channel_record(channels[channel_name]) is None:
-                value = (present[channel_name] if target == "light"
+                value = (present[channel_name] if target in ("light", "texture")
                          else self._stored_setting(channels[channel_name]))
                 self._seed_track(channels[channel_name], library, value)
         channels = self._target_channels(target, name)
@@ -1537,14 +1645,17 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                     for key, value in by_frame[frame].items():
                         label = f"frame {frame} {key}"
                         channel = channels[key]
-                        if channel.number == 3:
+                        if target == "texture":
+                            stored = self._texture_key(key, value, label)
+                        elif channel.number == 3:
                             stored = tuple(_colour(value, label))
                         else:
                             number = _number(value, label)
                             if target == "light":
                                 if not 0 <= number <= 100:
                                     raise BryceError(f"{label} must be from 0 to 100")
-                                number /= _INTENSITY_STEP
+                                number /= (_INTENSITY_STEP if key == "intensity"
+                                           else _SOFTNESS_STEP)
                             stored = (number,)
                         entries.setdefault(key, []).append((frame / fps, stored))
         if target == "material":
@@ -1571,6 +1682,22 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         if duration is not None and longest > duration + 1e-4:
             result["note"] = "the duration was lengthened to reach the last key"
         return result
+
+    @staticmethod
+    def _texture_key(key: str, value, label: str) -> tuple:
+        if key == "rotation":
+            return tuple(quaternion_from_euler(_triple(value, label)))
+        if key == "scale":
+            values = ([_number(value, label)] * 3
+                      if isinstance(value, (int, float)) and not isinstance(value, bool)
+                      else list(_triple(value, label)))
+            if not all(1e-3 <= v <= 1e4 for v in values):
+                raise BryceError(f"{label} must be between 0.001 and 10000")
+            return tuple(values)
+        values = _triple(value, label)
+        if max(map(abs, values)) > 1e4:
+            raise BryceError(f"{label} must be within 10000")
+        return tuple(values)
 
     def _camera_entries(self, channels, by_frame, frames, fps, now) -> dict:
         view = self.camera()

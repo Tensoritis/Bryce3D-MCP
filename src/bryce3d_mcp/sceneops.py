@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from . import editops, heightfield, meshes, motion, picture, presets, terrain, trimesh
+from . import deeptex, editops, heightfield, meshes, motion, picture, presets, terrain, trimesh
 from .br3 import (BOOLEAN_BITS, KINDS, PALETTE_KINDS, LIGHT_FALLOFFS, LIGHT_SETTINGS, MATERIAL_COLOURS,
                   MATERIAL_VALUES, TEXTURE_MAPPINGS, Br3)
 from .errors import BryceError
@@ -55,6 +55,23 @@ OPERATIONS = {
                       "Multiply a procedural texture's scale numbers (one factor, or [x, "
                       "y, z]). They say how often the pattern repeats, so 2 makes ripples "
                       "or checks half as big. br3_info lists the current numbers."),
+    "deep_texture": (("name",), ("channels", "components", "blend", "component",
+                                 "combination"),
+                     "Do what Bryce's Deep Texture Editor does to an object's procedural "
+                     "texture. components 1-3; blend [how 2 joins 1, how 3 joins those], "
+                     "each one of " + ", ".join(deeptex.BLENDS) + ". component is a "
+                     'list (or {"2": {...}}) of objects with: outputs (list of color, '
+                     "alpha, bump); noise {type, mode, octaves 0-9, dimension 1D/2D/3D, "
+                     "direction [XY, YZ] degrees, frequency [x, y, z]}; phase {the noise "
+                     "keys plus amplitude}; filter {type, a, b, c}; color_mode; hls "
+                     "(true/false); colors [c1, c2, c3]. combination takes phase, filter, "
+                     "color_mode, hls and colors. Noise types: " + ", ".join(
+                         deeptex.NOISE_TYPES) + ". Noise modes: " + ", ".join(
+                         deeptex.NOISE_MODES) + ". Filters: " + ", ".join(
+                         f"{n} = {f}" if f and f != n else n for n, f in zip(
+                             deeptex.FILTERS, deeptex.FILTER_FORMULAS)) + ". Color modes: "
+                     + ", ".join(deeptex.COLOR_MODES) + ". br3_info shows the current "
+                     "settings under texture_details deep. Unnamed keys stay as they are."),
     "texture_edit": (("name",), ("channels", "mapping", "scale", "offset", "rotation",
                                  "replace_colors", "color_sets"),
                      "Edit the procedural textures on an object. mapping is how it wraps ("
@@ -188,14 +205,18 @@ OPERATIONS = {
                  "altitude or panorama (Bryce's 360 Panorama Render). Preview keeps its own size."),
     "keyframes": ((), ("name", "keys", "target", "curve", "duration", "in_parent"),
                   "Animate on Bryce's own timeline. target is object (default), camera, "
-                  "sun, sky, material or light; object, material and light also need "
-                  "name. keys is a list like "
+                  "sun, sky, material, light or texture; object, material, light and "
+                  "texture also need name. keys is a list like "
                   '[{"frame": 0, "position": [x,y,z]}, {"time": 2, "position": [...]}], '
                   "each with frame or time (seconds) and settings: object - position, "
                   "rotation (degrees), scale; camera - position, heading, pitch, bank, "
                   "look_at, fov; sun - azimuth, altitude, disc_color, halo_color; sky - "
                   "the names br3_info lists under sky; material - the set_material "
-                  "names; light - color, intensity (0-100). It replaces the keys of the "
+                  "names; light - color, intensity (0-100), edge_softness (0-100, or "
+                  "[x, y] for square spot and parallel lights); texture (the object's "
+                  "procedural textures, placed as texture_edit places them) - scale, "
+                  "offset, rotation. Sky on/off switches have no tracks in Bryce, so "
+                  "they cannot be keyed. It replaces the keys of the "
                   "channels it names (heading, pitch, bank and look_at are one channel, "
                   "orientation; azimuth and altitude are direction); a channel given "
                   "only once stops being animated. Camera headings are used as written, "
@@ -385,6 +406,8 @@ def _run(scene: Br3, op: str, fields: dict, sources: _Sources):
                                  others, fields.get("strength"))
     if op == "texture_scale":
         return scene.scale_texture(fields["name"], fields["factor"], fields.get("channels"))
+    if op == "deep_texture":
+        return scene.deep_texture(fields.pop("name"), fields.pop("channels", None), **fields)
     if op == "texture_edit":
         return scene.edit_texture(fields.pop("name"), fields.pop("channels", None), **fields)
     if op == "picture":

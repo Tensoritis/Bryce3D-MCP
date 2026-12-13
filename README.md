@@ -79,7 +79,8 @@ applies completely or writes nothing.
 | `mesh` | A **new 3D shape** written straight into the scene: `extrude` an outline, `lathe` a profile, `custom` points and faces, or an `obj` file. Edges sharper than `smooth_angle` (40) stay crisp |
 | `texture_scale` | Multiply a procedural texture's three scale numbers. They count how often the pattern repeats, so 2 makes it half as big |
 | `texture_edit` | How a procedural texture wraps (`mapping`: object_space, world_space, parametric, parametric_scaled, world_top, spherical, cylindrical, reflection_map, random, object_top, object_front), its `scale`, `offset` and `rotation`, and its colors: `replace_colors` swaps one color for another, `color_sets` sets any of its four sets of three |
-| `keyframes` | **Animate on Bryce's own timeline**: objects, the camera, sun, sky, materials and lamps, with a `curve` that shapes the timing (see [Animation](#animation)) |
+| `keyframes` | **Animate on Bryce's own timeline**: objects, the camera, sun, sky, materials, lamps (color, intensity, edge softness) and the placement of procedural textures (scale, offset, rotation), with a `curve` that shapes the timing (see [Animation](#animation)) |
+| `deep_texture` | What Bryce's Deep Texture Editor does: 1 to 3 components and how they blend (19 blend modes), and for each component its noise (27 types, 13 modes, octaves, 1D/2D/3D, direction, frequency), phase, filter (14 types with a, b, c), color mode (17), RGB or HLS, three colors and outputs (color, alpha, bump); the combination's phase, filter, color mode and colors |
 | `path` | A new Bryce path object through your points, open or closed |
 | `follow_path` | Move an object or the camera along a path: one in the scene, one of Bryce's 30, or a list of points |
 | `time_marker` | Move Bryce's time marker, so the scene opens, previews and renders at that moment |
@@ -438,7 +439,7 @@ minutes), the rest took seconds to two minutes.
 
 ## Status - read this first
 
-Version 0.18.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
+Version 0.19.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
 in a harness that loads your real `Bryce 3D.exe` and `Axiom.dll` on Linux with stand-ins for
 Windows. **Parts of it have not run on Windows yet; see the table.**
 
@@ -471,6 +472,7 @@ Windows. **Parts of it have not run on Windows yet; see the table.**
 | Create palette variants, 2D face | New in 0.18.0. Bryce 3D made one of each in a live session and saved it; the stretch of each variant was read from the scene. Stretched cube, ellipsoid, tuboid and brickoid made here **rendered in Bryce** as expected. Reading scenes Bryce made with these variants now gives their true size (earlier versions reported the plain shape's) |
 | Object Attributes, motion modes | New in 0.18.0. Each switch was set alone in Bryce on a fresh cube (motion modes on four animated cubes), saved and compared. A hidden sphere made here **did not render in Bryce**, as it should. The other switches have not been opened in Bryce. Families are not covered |
 | Torus thickness, light gels | New in 0.18.0. Found the same way (Edit Torus at three values; a red Simple&Fast Texture Gel). A thin torus and a red gel made here **rendered in Bryce** |
+| Deep Texture Editor, texture and edge-softness keys | New in 0.19.0. Each Deep Texture Editor control was changed alone in Bryce, saved and compared; a record with everything Bryce works out for itself zeroed came back identical, so only the settings are written. A two-component texture made here **rendered in Bryce**, and Bryce's editor showed the values written. Texture scale and rotation keys and spotlight softness keys **rendered in Bryce** at their end frame and survived Bryce opening and saving the scene |
 | Edit palette operations (align, randomize, replicate, land, snap, convert) | New in 0.18.0. Built from the existing move, copy and size code, measured on each object's real outline. Distributed, landed and replicated objects **rendered in Bryce** where expected |
 | Linking, tracking, native path link | New in 0.16.0. Read from Mac-saved CD scenes (see [Linking and tracking](#linking-and-tracking)). **Not opened in Bryce** |
 | Frame-by-frame animation | Frames and previews tested here. Rendering a series is tested against a stand-in only |
@@ -832,17 +834,17 @@ Nothing here uses your mouse or keyboard. Keep a saved copy of any scene you car
 
 Not everything in Bryce 3D is covered by the file tools:
 
-- Not every Bryce 3D feature can be driven from files. Known gaps: keys on sky switches,
-  texture settings and light settings other than color and intensity; the Deep Texture
-  Editor (see below). New in 0.18.0: families and family colours (attributes op),
+- Not every Bryce 3D feature can be driven from files. New in 0.19.0: the Deep Texture
+  Editor (deep_texture op), keys on texture placement and on light edge softness. Bryce
+  itself keeps no tracks for the sky's on/off switches or a texture's noise and colors,
+  so those cannot be keyed in Bryce either. Not covered: the camera's 2D pan and zoom,
+  keys on torus thickness and terrain clipping. New in 0.18.0: families and family colours (attributes op),
   Pict Objects (pict_object op), camera memory dots (memory_dot op), keys on joined
   objects, Bryce's Preferences box (bryce_preferences tool) and Mac-saved scenes
   (br3_resave_in_bryce tool, which has Bryce re-save them the Windows way). Some of these
   can be reached by clicking through the bridge. This list may not be complete.
 - Object presets saved on a Mac (all 31 in `Rocks&Trees.obp`) cannot be inserted by the
   file tools; insert them with insert_library_object and save the scene.
-- A procedural texture's noise types, filters and the way its parts are combined cannot
-  be edited.
 - Inside the Labs, the agent works by looking and clicking; there are no per-control tools.
 - New meshes carry no texture coordinates; up to 50,000 triangles each. In a real render,
   new meshes with a procedural color texture drew bright rectangles around themselves.
