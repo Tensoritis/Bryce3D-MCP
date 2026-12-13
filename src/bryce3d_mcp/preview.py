@@ -126,8 +126,13 @@ def _local_parts(scene: Br3, kind: str, ref, detail: int = 64) -> list:
         size, heights = heightfield.decode(scene._payload(ref))
         points, faces = _terrain(size, heights, detail if size > 128 else 64,
                                  mirrored=kind == "lattice")
+    elif kind == "torus" and scene.torus_radius(ref) is not None:
+        points, faces = _torus(scene.torus_radius(ref) / 1024)   # tube radius / 4
     elif kind in _SHAPES:
         points, faces = _SHAPES[kind]()
+        shape = scene.shape_matrix(kind, ref)       # a stretched palette variant
+        if shape is not None:
+            points = np.asarray(points) @ np.array(shape)
     else:
         return []
     return [(_placed(points, scene.transform(ref)), faces,
@@ -303,6 +308,10 @@ def render(scene: Br3, width: int = DEFAULT_SIZE[0], height: int = DEFAULT_SIZE[
     detail = _fine_detail(scene)
     for kind, key in scene._objects():
         info = scene.describe(kind, key)
+        if info.get("attributes", {}).get("hidden"):
+            report.append({"name": info["name"], "kind": kind,
+                           "preview": "hidden (Object Attributes)"})
+            continue
         if kind == "plane":
             y = info["position"][1]
             material = scene.material(key)

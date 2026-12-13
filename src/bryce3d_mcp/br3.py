@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import struct
 
-from . import heightfield, keyframes, links, motion, picture, settings_anim, trimesh
+from . import heightfield, keyframes, links, motion, objattrs, picture, settings_anim, trimesh
 from . import curve as curves
 from .ccmf import CompositeFile
 from .errors import BryceError
@@ -44,6 +44,13 @@ _LIGHT_CLASSES = ("C3dSphereLight", "C3dConeLight", "C3dPyrLightType", "C3dCubeL
 _SUN_VECTOR = 860
 
 _OFFSET, _MATRIX, _TRANSLATION = 356, 380, 452     # same cache layout as cameras
+# The base matrix: how a kind's unit shape is stretched before anything else. The
+# value of a plain object of each kind (read from Bryce-saved scenes); Bryce's
+# stretched and squashed palette variants keep their stretch here.
+_BASE_MATRIX = 284
+_TORUS_RADII = 644      # after a 1 at 640: tube and ring radius (doubles), summing to 4
+_BASE_SCALE = {"cube": 2.0, "pyramid": 2.0, "sphere": 1.0, "cylinder": 1.0, "cone": 1.0,
+               "disk": 1.0, "plane": 1.0, "2d_face": 1.0, "slab": 1.0}
 # Where the sky and sun records cache each setting, confirmed by comparing a scene
 # Bryce saved against its own setting records. Bryce's sky presets only have these.
 SKY_CACHE = {
@@ -103,9 +110,31 @@ KINDS = {
 _GROUP_TAG, _GROUP, _LIST = "grou3dob", "C3dGroupType", "C3dObjList"
 KINDS["group"] = _GROUP_TAG
 _KIND_OF = {tag: kind for kind, tag in KINDS.items()}
-# Kinds that can be read and edited in a scene but not added to one.
 _FACE_TAG = "sqre3dob"
+KINDS["2d_face"] = _FACE_TAG
 _KIND_OF[_FACE_TAG] = "2d_face"
+# The Create palette's other buttons, as Bryce 3D makes them: (kind, raw base matrix
+# for row vectors, height of the centre in Bryce units, material test). Read from a
+# scene in which Bryce made one of each.
+_PALETTE_VARIANTS = {
+    "ellipsoid": ("sphere", (1, 0, 0, 0, 2, 0, 0, 0, 1)),
+    "squashed_sphere": ("sphere", (1, 0, 0, 0, 0, -1, 0, 0.5, 0)),
+    "tuboid": ("cylinder", (0, 0.25, 0, -2, 0, 0, 0, 0, 0.25)),
+    "stretched_cylinder": ("cylinder", (1, 0, 0, 0, 2, 0, 0, 0, 0.5)),
+    "squashed_cylinder": ("cylinder", (1, 0, 0, 0, 0.25, 0, 0, 0, 1)),
+    "stretched_cube": ("cube", (1, 0, 0, 0, 4, 0, 0, 0, 2)),
+    "brickoid": ("cube", (0.5, 0, 0, 0, 0.5, 0, 0, 0, 2)),
+    "stretched_pyramid": ("pyramid", (1, 0, 0, 0, 4, 0, 0, 0, 2)),
+    "squashed_pyramid": ("pyramid", (2, 0, 0, 0, 0.5, 0, 0, 0, 2)),
+    "stretched_cone": ("cone", (0.5, 0, 0, 0, 2, 0, 0, 0, 1)),
+    "squashed_cone": ("cone", (0.5, 0, 0, 0, 0, -2, 0, 0.5, 0)),
+    "water_plane": ("plane", (0.4, 0, 0, 0, 1, 0, 0, 0, 0.4)),
+    "cloud_plane": ("plane", (0.4, 0, 0, 0, 1, 0, 0, 0, 0.4)),
+    "ground_plane": ("plane", (0.8, 0, 0, 0, 1, 0, 0, 0, 0.8)),
+}
+_PLANE_HEIGHTS = {"water_plane": 10.24, "cloud_plane": 40.96, "ground_plane": 0.02}
+PALETTE_KINDS = {"stone": "mesh", "symmetrical_lattice": "lattice",
+                 **{name: spec[0] for name, spec in _PALETTE_VARIANTS.items()}}
 _SLAB_TAG = "slab3dob"
 _KIND_OF[_SLAB_TAG] = "slab"
 _KIND_OF[motion.PATH_TAG] = "path"
@@ -353,7 +382,8 @@ _SAVED_ON_MAC = ("this model was saved on a Mac, with its bytes in the "
                  "other order; reading those is not supported yet")
 
 
-class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
+class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
+          objattrs.ObjectAttributes):
     UNIT = UNIT
 
     def __init__(self, composite: CompositeFile) -> None:
@@ -1911,8 +1941,57 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
         self._write(key, _FLAGS, struct.pack("<I", flags))
         return self.light(kind, key)
 
+    def shape_matrix(self, kind: str, key: Ref):
+        """The stretch a Create palette variant (Ellipsoid, Tuboid, Brickoid, the
+        stretched and squashed solids) carries in its own shape: a 3x3 matrix for row
+        vectors, or None for the plain shape. Bryce keeps each object's base matrix
+        at 284; it is the same for every plain object of a kind (2 for cubes and
+        pyramids, 1 for the rest), and a variant's differs."""
+        standard = _BASE_SCALE.get(kind)
+        payload = self._payload(key)
+        if standard is None or len(payload) < 356:
+            return None
+        flat = struct.unpack_from("<9d", payload, _BASE_MATRIX)
+        if not all(math.isfinite(v) and abs(v) < 1e6 for v in flat):
+            return None
+        rows = [[v / standard for v in flat[i * 3:i * 3 + 3]] for i in range(3)]
+        determinant = sum(rows[0][i] * (rows[1][(i + 1) % 3] * rows[2][(i + 2) % 3]
+                          - rows[1][(i + 2) % 3] * rows[2][(i + 1) % 3]) for i in range(3))
+        if abs(determinant) < 1e-9:              # not kept (never seen from Bryce)
+            return None
+        if all(abs(rows[i][j] - (i == j)) < 1e-9 for i in range(3) for j in range(3)):
+            return None
+        return rows
+
+    def torus_radius(self, key: Ref) -> float | None:
+        """The Radius of Bryce's Edit Torus box, 1 to 512 (256 is the default): how
+        thick the ring is. The record keeps the tube's and the ring's radii after the
+        640-byte header, always adding up to 4; 512 closes the hole."""
+        payload = self._payload(key)
+        if key[0] != "C3dTorusType" or len(payload) < _TORUS_RADII + 16:
+            return None
+        tube, ring = struct.unpack_from("<2d", payload, _TORUS_RADII)
+        if not (0 < tube <= 2.0 + 1e-9 and abs(tube + ring - 4.0) < 1e-6):
+            return None
+        return round(tube * 256, 3)
+
+    def set_torus_radius(self, name: str, radius) -> dict:
+        kind, key = self.find(name)
+        if kind != "torus" or self.torus_radius(key) is None:
+            raise BryceError(f"{name!r} is not a torus Bryce made (no radius record)")
+        radius = _number(radius, "radius")
+        if not 1 <= radius <= 512:
+            raise BryceError("radius runs from 1 (thin ring) to 512 (no hole); 256 is "
+                             "Bryce's default")
+        tube = radius / 256
+        self._write(key, _TORUS_RADII, struct.pack("<2d", tube, 4.0 - tube))
+        return self.describe(kind, key)
+
     def _local_extent(self, kind: str, key: Ref) -> list[float]:
         """How big an object is in its own space: what its scale multiplies."""
+        shape = self.shape_matrix(kind, key)
+        if shape is not None:
+            return [2.0 * sum(abs(shape[i][j]) for i in range(3)) for j in range(3)]
         if kind == "terrain":
             return list(_TERRAIN_EXTENT)
         if kind == "mesh":
@@ -1957,11 +2036,19 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
                 info["curves"] = shapes
         if self.boolean_of(key) != "neutral":
             info["boolean"] = self.boolean_of(key)
+        if kind not in ("group",):
+            changed = self.changed_attributes(key)
+            if changed:
+                info["attributes"] = changed
         material = self.material(key)
         if material:
             info["material"] = material
         if kind.endswith("light"):
             info["light"] = self.light(kind, key)
+            if self.light_gel(key):
+                info["light"]["gel"] = True
+        if kind == "torus" and self.torus_radius(key) not in (None, 256):
+            info["torus_radius"] = self.torus_radius(key)
         if kind == "group":
             # Members are positioned relative to their group.
             info["members"] = [self.describe(k, r) for k, r in self._members(key)]
@@ -2092,13 +2179,21 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
                    template: str | None = None, **settings) -> dict:
         """Add an object by copying one of the same kind from `library` (preferred)
         or from this scene. `template` picks a particular source object by name."""
+        if kind in PALETTE_KINDS:
+            return self._add_palette_object(kind, name=name, library=library,
+                                            template=template, **settings)
         if kind not in KINDS:
-            raise BryceError(f"unknown kind {kind!r}; use one of {', '.join(KINDS)}")
+            raise BryceError(f"unknown kind {kind!r}; use one of "
+                             f"{', '.join([*KINDS, *PALETTE_KINDS])}")
         for source in (library, self):
             if source is None:
                 continue
             matches = [k for found, k in source._objects()
-                       if found == kind and (template is None or source._name(k) == template)]
+                       if found == kind and (template is None or source._name(k) == template)
+                       and (template is not None or kind != "plane"
+                            or self._plain_plane(source, k))]
+            if not matches and kind == "plane" and template is None:
+                matches = [k for found, k in source._objects() if found == kind]
             if matches:
                 break
         else:
@@ -2121,6 +2216,64 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
         if material:
             self.set_material(final, material, library)
         return self.set_object(final, library=library, **settings)
+
+    @staticmethod
+    def _plain_plane(source: "Br3", key: Ref) -> bool:
+        return not source.material(key).get("textures")
+
+    @staticmethod
+    def _plane_style(source: "Br3", key: Ref) -> str:
+        """water, cloud or ground, from the material Bryce gives each plane."""
+        material = source.material(key)
+        textures = material.get("textures", {})
+        if material.get("refraction", 1.0) > 1.01 or "bump" in textures:
+            return "water_plane"
+        if "transparency" in textures:
+            return "cloud_plane"
+        return "ground_plane"
+
+    def _add_palette_object(self, kind: str, *, name=None, library=None, template=None,
+                            **settings) -> dict:
+        """A Create palette button other than the plain kinds: a stretched or
+        squashed solid, Bryce's three planes, stone or symmetrical lattice."""
+        base = PALETTE_KINDS[kind]
+        if kind not in _PALETTE_VARIANTS:            # stone, symmetrical lattice
+            return self.add_object(base, name=name, library=library, template=template,
+                                   **settings)
+        if kind.endswith("_plane") and template is None:
+            for source in (library, self):
+                found = [k for f, k in (source._objects() if source else [])
+                         if f == "plane" and self._plane_style(source, k) == kind]
+                if found:
+                    template = source._name(found[0])
+                    if source is self:
+                        library = None
+                    break
+            else:
+                if kind != "ground_plane":
+                    raise BryceError(
+                        f"no {kind.replace('_', ' ')} to copy its material from. Make one "
+                        "in Bryce, save the scene and add it to the template file.")
+        default_name = {"water_plane": "Water Plane", "cloud_plane": "Cloud Plane",
+                        "ground_plane": "Ground Plane"}.get(kind)
+        position = settings.pop("position", None)
+        info = self.add_object(base, name=name or (default_name and self._unique_name(
+            default_name + " 1")), library=library, template=template,
+            position=[0, 0, 0])
+        _, key = self.find(info["name"])
+        self._write(key, _BASE_MATRIX, struct.pack("<9d", *(
+            float(v) for v in _PALETTE_VARIANTS[kind][1])))
+        if position is None:
+            size = self.describe(base, key)["size"]
+            height = _PLANE_HEIGHTS.get(kind)
+            if settings.get("size") is not None:
+                size = list(_triple(settings["size"], "size"))
+            elif settings.get("scale") is not None:
+                scale = _triple(settings["scale"], "scale")
+                size = [v * e * UNIT for v, e in zip(scale, self._local_extent(base, key))]
+            position = [0.0, height if height is not None else size[1] / 2, 0.0]
+        return self.set_object(info["name"], position=position, library=library,
+                               **settings)
 
     def add_mesh(self, vertices, faces, *, name: str | None = None,
                  library: "Br3 | None" = None, position=None, scale=None, size=None,
@@ -2415,6 +2568,47 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
             self._discard(set(self._closure(old)))
         return self.describe(*self.find(name))
 
+    # A light's gel is its material. Bryce marks a light's own plain material with
+    # 0x4 in the material's flag word; choosing a Texture Gel or Pict Gel copies the
+    # chosen material in with 0x8 there instead, as other objects' materials have
+    # (seen with a red Simple&Fast gel saved by Bryce 3D).
+    _PLAIN_LIGHT, _GEL = 0x4, 0x8
+
+    def light_gel(self, ref: Ref) -> bool:
+        material = self._linked(ref, _MATERIAL)
+        if material is None:
+            return False
+        flags = struct.unpack_from("<I", self._payload(material), _MATERIAL_FLAGS)[0]
+        return bool(flags & self._GEL) and not flags & self._PLAIN_LIGHT
+
+    def mark_light_gel(self, name: str, on: bool) -> None:
+        kind, ref = self.find(name)
+        if not kind.endswith("light"):
+            raise BryceError(f"{name!r} is not a light")
+        material = self._own_material(name)
+        flags = struct.unpack_from("<I", self._payload(material), _MATERIAL_FLAGS)[0]
+        flags = (flags & ~self._PLAIN_LIGHT) | self._GEL if on             else (flags & ~self._GEL) | self._PLAIN_LIGHT
+        self._write(material, _MATERIAL_FLAGS, struct.pack("<I", flags))
+
+    def remove_light_gel(self, name: str, library: "Br3 | None") -> dict:
+        """Give a light back a plain light material, copied from a light in the
+        template (or this scene) that has no gel."""
+        kind, ref = self.find(name)
+        if not kind.endswith("light"):
+            raise BryceError(f"{name!r} is not a light")
+        for source in (library, self):
+            for found, other in (source._objects() if source else []):
+                if found.endswith("light") and other != ref and not source.light_gel(other):
+                    material = source._linked(other, _MATERIAL)
+                    old = self._linked(ref, _MATERIAL)
+                    new = self._copy(source, material)
+                    self._write(ref, _MATERIAL_LINK, struct.pack("<I", new[1]))
+                    self._reindex()
+                    if old is not None:
+                        self._discard(set(self._closure(old)))
+                    return self.describe(kind, ref)
+        raise BryceError("no light without a gel to copy a plain light material from")
+
     def apply_sky_preset(self, source: "Br3", preset: int) -> None:
         """Take a sky preset's sky and sun. This scene's setting records are kept
         and given the preset's values; everything else in the two records is copied."""
@@ -2614,7 +2808,8 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
             "size": list(struct.unpack_from(">2I", data, 0)),
             "antialiasing": _name_of(ANTIALIASING, antialiasing),
             "optimisation": _name_of(OPTIMISATION, optimisation),
-            "render_type": kinds[0] if kinds else "normal",
+            "render_type": "panorama" if self._panorama() else
+            kinds[0] if kinds else "normal",
             "report_render_time": any(data[_DOC_REPORT:_DOC_REPORT + 4]),
         }
 
@@ -2639,10 +2834,13 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
             struct.pack_into(">I", data, _DOC_OPTIMISATION, value)
             flags |= 0x80
         if render_type is not None:
-            bit = _choice("render_type", render_type, RENDER_TYPES)
+            panorama = render_type == "panorama"
+            bit = 0 if panorama else _choice("render_type", render_type,
+                                             {**RENDER_TYPES, "panorama": 0})
             for other in RENDER_TYPES.values():
                 flags &= ~other
             flags |= bit
+            self._set_panorama(panorama)
         if report_render_time is not None:
             if not isinstance(report_render_time, bool):
                 raise BryceError("report_render_time must be true or false")
@@ -2650,6 +2848,29 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links):
         struct.pack_into(">I", data, _DOC_FLAGS, flags)
         self.file.replace(entry, bytes(data))
         return self.document()
+
+    # The 360 Panorama Render choice lives in the camera records (word 272) of the
+    # Camera View and the Director's View, not in the document: Bryce swaps 0x4000
+    # (perspective) for 0x10000 (panorama). Mask, distance and altitude are
+    # document flags and are cleared when panorama is chosen.
+    _PERSPECTIVE_RENDER, _PANORAMA_RENDER = 0x4000, 0x10000
+
+    def _render_cameras(self) -> list:
+        return [k for k in (self._camera_key("perspective"), self._camera_key("director"))
+                if k is not None]
+
+    def _panorama(self) -> bool:
+        return any(struct.unpack_from("<I", self._payload(k), 272)[0]
+                   & self._PANORAMA_RENDER for k in self._render_cameras())
+
+    def _set_panorama(self, on: bool) -> None:
+        for key in self._render_cameras():
+            word = struct.unpack_from("<I", self._payload(key), 272)[0]
+            if on:
+                word = (word & ~self._PERSPECTIVE_RENDER) | self._PANORAMA_RENDER
+            else:
+                word = (word & ~self._PANORAMA_RENDER) | self._PERSPECTIVE_RENDER
+            self._write(key, 272, struct.pack("<I", word))
 
     def sun(self) -> dict:
         tracks = self._scene_settings("C3dSunLight", "SunL_e")

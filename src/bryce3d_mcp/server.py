@@ -40,7 +40,11 @@ BUILD with the br3_ tools. They work on scene files:
    Bryce's real picture of a scene.
 br3_edit can also make NEW 3D shapes (op mesh: extrude, lathe, custom, OBJ), tilt
 the camera (bank), put picture files on objects, place and recolor procedural
-textures, set lights and moon phase. On Bryce's own timeline, op keyframes animates
+textures, set lights and moon phase. It also has the Edit palette's tools (align,
+randomize, replicate, land, snap, convert), every Create palette button as a kind
+(ellipsoid, tuboid, brickoid, water_plane...), Object Attributes (hidden, locked,
+show as box, trajectory, repeat/pendulum/circular motion), torus thickness, light
+gels and the 360 panorama render. On Bryce's own timeline, op keyframes animates
 objects, the camera, sun, sky, materials and lamps, with a curve for the timing; op
 path draws a Bryce path and op follow_path moves an object or the camera along one
 (br3_operations has the fields). br3_animate makes

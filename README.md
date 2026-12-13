@@ -53,7 +53,16 @@ applies completely or writes nothing.
 
 | Operation | What it does |
 | --- | --- |
-| `add` | New plane, cube, sphere, torus, cylinder, pyramid, cone, disk, terrain, lattice, mesh or one of four lights |
+| `add` | New plane, cube, sphere, torus, cylinder, pyramid, cone, disk, 2D face (`2d_face`), terrain, lattice, mesh or one of four lights. Also every other Create palette button: `ellipsoid`, `squashed_sphere`, `tuboid`, `stretched_cylinder`, `squashed_cylinder`, `stretched_cube`, `brickoid`, `stretched_pyramid`, `squashed_pyramid`, `stretched_cone`, `squashed_cone`, `water_plane`, `cloud_plane`, `ground_plane`, `stone`, `symmetrical_lattice` (see [Create palette variants](#create-palette-variants)) |
+| `align` | **Bryce's Align**: line objects up along x, y or z by their low ends, centres or high ends (`end`: min/center/max, or Bryce's left/right, bottom/top, front/back), measured on their real outlines. The line is that edge of the whole selection unless `to` names an object or gives a number. `distribute` spreads them evenly instead |
+| `randomize` | **Bryce's Randomize**: scatter (`position`), turn (`rotation`) and resize (`size`, a share) by random amounts; `mode` 2d keeps heights (2D Disperse); `seed` repeats a result |
+| `replicate` | **Multi-Replicate**: `count` copies, each moved by `offset`, turned by `rotation` and sized by `scale` once more than the last; `scale_offset` is Bryce's Scale Translation box |
+| `land` | **Land**: drop objects onto the ground or the highest object below them, or onto the object named `on` |
+| `snap` | **Snap to Grid**: put centres (or bases, with `base`) on a grid of `grid` Bryce units (10.24 by default) |
+| `convert` | **Convert**: replace an object with another kind in the same place, size, turn, boolean role and material (textures included) |
+| `attributes` | **Object Attributes**: true/false `hidden` (not rendered), `locked`, `show_as_box`, `show_origin`; the Animation tab's `trajectory` (hidden, selected, always), `handles`, `tangents`, `ribbon`, `align_to_path`, and `motion` (`one_shot`, `circular`, `pendulum`, `repeat`: how an animated object plays past its last key) |
+| `torus` | **Edit Torus**: `radius` 1 (a thin ring) to 512 (the hole closes); Bryce's default is 256 |
+| `light_gel` | **Texture Gels and Pict Gels** of Edit Light: the light shines through a material `preset`, a procedural `texture`, a `picture` file, or plain `material` settings (`color` tints the light). `remove` takes the gel off |
 | `set` | Rename, move, scale or size, rotate, recolor an object |
 | `duplicate`, `delete` | Copy or remove an object or group |
 | `group`, `ungroup` | Group objects. `negative` and `intersect` make booleans |
@@ -62,7 +71,7 @@ applies completely or writes nothing.
 | `insert_preset` | One of Bryce's ready-made models: 30 mountains, 30 boolean models, tutorial scenes |
 | `material_preset` | One of Bryce's 48 bundled materials (Mirror, Metallic Chrome, checkerboards, woods, metals), then adjust it |
 | `texture` | Drive a material channel with a named Bryce texture. `BasicSin24` on `bump` makes ripples |
-| `document` | **Picture size and render settings**, saved in the scene: `size` (any width and height from 64 to 4096, or one of Bryce's six sizes), `antialiasing` (off, normal, fine art), spatial `optimisation` (off, low, high), `render_type` (normal, mask, distance, altitude) and `report_render_time` (turn it off so a report box does not appear after rendering) |
+| `document` | **Picture size and render settings**, saved in the scene: `size` (any width and height from 64 to 4096, or one of Bryce's six sizes), `antialiasing` (off, normal, fine art), spatial `optimisation` (off, low, high), `render_type` (normal, mask, distance, altitude, or panorama for Bryce's 360 Panorama Render) and `report_render_time` (turn it off so a report box does not appear after rendering) |
 | `picture` | **Your own picture** (PNG, JPEG...) on an object, stored inside the scene, up to 1024 pixels a side. Choose the `channels` (color and ambient color by default), how often it tiles (`repeat`) and the wrapping `mapping`. The first picture is built from one in Bryce's `Tutorial.obp` preset file, so `BRYCE3D_INSTALL` must be found |
 | `sky_preset` | The sky and sun of one of Bryce's 42 sky presets |
 | `light` (a field of `add`, `set`, `duplicate`) | A light's `color`, `intensity` (0 to 100, as in Bryce's Edit Light box; new lights have 25), `falloff` (`linear`, `squared`, `none`), `edge_softness` for spot, square spot and parallel lights, and true/false `casts_shadows`, `infinite` and `visible` |
@@ -102,6 +111,29 @@ shipped here. In Bryce, create one of each object you want from the Create palet
 save the scene as `templates.br3` in the output folder (or point `BRYCE3D_TEMPLATES` at it).
 `br3_status` reports which kinds it can supply. **The `mesh` operation needs one mesh in
 it, so include a stone.**
+
+### Create palette variants
+
+Bryce's stretched and squashed buttons do not scale an object: they give the plain shape
+a **base matrix** (at 284 in the object record) that stretches it before anything else.
+A plain object has 2 there for cubes and pyramids and 1 for the others. The variants
+were read from a scene in which Bryce 3D made one of each:
+
+| Kind | Made from | Stretch (x, y, z) |
+| --- | --- | --- |
+| `ellipsoid`, `squashed_sphere` | sphere | 1, 2, 1 / 1, 0.5, 1 (turned) |
+| `tuboid` | cylinder | 2, 0.25, 0.25 (lying along x) |
+| `stretched_cylinder`, `squashed_cylinder` | cylinder | 1, 2, 0.5 / 1, 0.25, 1 |
+| `stretched_cube`, `brickoid` | cube | 0.5, 2, 1 / 0.25, 0.25, 1 |
+| `stretched_pyramid`, `squashed_pyramid` | pyramid | 0.5, 2, 1 / 1, 0.25, 1 |
+| `stretched_cone`, `squashed_cone` | cone | 0.5, 2, 1 / 0.5, 0.5, 2 (turned) |
+
+They stand on the ground unless given a `position`, and `size` and `scale` work on top
+of the stretch. `water_plane` and `cloud_plane` copy their material from a plane of that
+kind in the template (a plane with a bump or refraction, and one with a textured
+transparency); `ground_plane` uses a plain one. `stone` and `symmetrical_lattice` are
+the template's mesh and lattice. To use `2d_face` and `water_plane`, save one of each in
+the template file.
 
 ## Animation
 
@@ -356,9 +388,57 @@ material's white ambient color in place, and bright rectangles around the meshes
 a color texture. The new scene sets both colors and keeps color textures off its meshes.
 It needs Bryce's own preset files, builds in a minute or two and is about 23 MB.
 
+### y2k_gallery - twenty-five scenes
+
+[examples/y2k_gallery.py](examples/y2k_gallery.py) is a second gallery, of short scenes in
+the 1990s CG style: chrome rings over mirrored checkerboards, low-poly islands, glowing
+crystal caverns, bowling lanes in space and magenta sunsets with neon grids. It uses the
+same operations, plus a few helpers it defines itself (a lathe for turned shapes, faceted
+ranges, neon dashes, a sky with a lit sun disc):
+
+```
+python examples/y2k_gallery.py build             # .br3 and preview per scene
+python examples/y2k_gallery.py render            # through a running Bryce
+python examples/y2k_gallery.py render 05_neon_grid_horizon   # just one
+```
+
+`build` writes `<name>.br3` and `<name>_preview.png` into `workspace\gallery\example`;
+`render` opens each scene in Bryce through the bridge, saves `<name>_render.png` beside it
+and keeps `render_log.json`. Both default to all twenty-five scenes and stop at the first
+problem. All twenty-five built and rendered on version 0.16.0, in a few seconds each.
+
+Two lessons from that pass are worth repeating. A sphere painted with a `glow` material is
+a bright object, not a light: in a scene whose ground sits in shadow it still reads as a
+dark disc, so suns and moons are drawn by the sky instead (`{"op": "sun", ...}` for a disc)
+or made of chrome, which reflects the sky. And a document size above the default makes
+Bryce's render window larger than the area the bridge captures, which returns black
+pictures: leave the document at its own size and let the render window follow it.
+
+### nostalgia_gallery - ten landscape scenes
+
+[examples/nostalgia_gallery.py](examples/nostalgia_gallery.py) is a third gallery, of wide
+1990s Bryce landscapes: an ember canyon, frozen peaks, a basalt volcano, a ringed giant, a
+pearl moon over a mirror sea, a desert arch, floating islands, a neon crystal hollow, a
+wireframe dune sea and a chrome-framed sunset. Each uses eroded heightfield terrains,
+Bryce's preset skies and sun discs, mirror water and a few new meshes. Two scenes carry
+keyframes on Bryce's own timeline (a slow camera drift and a rising sun), held at frame 60:
+
+```
+python examples/nostalgia_gallery.py build
+python examples/nostalgia_gallery.py render --discard
+python examples/nostalgia_gallery.py render 03_black_sand_isle
+```
+
+Scenes are written at 960x540 with the render report turned off, and each picture is the
+bitmap Bryce writes when the scene is saved after rendering. The interface grows with the
+document size, so this gallery's render watcher follows the frame window's own picture
+instead of the 640x480 layout points. All ten built and rendered on Windows with version
+0.16.0; the crystal scene, with thirty translucent gems, is the slow one (about six
+minutes), the rest took seconds to two minutes.
+
 ## Status - read this first
 
-Version 0.16.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
+Version 0.17.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
 in a harness that loads your real `Bryce 3D.exe` and `Axiom.dll` on Linux with stand-ins for
 Windows. **Parts of it have not run on Windows yet; see the table.**
 
@@ -375,7 +455,7 @@ Windows. **Parts of it have not run on Windows yet; see the table.**
 | Light settings | New in 0.7.0. Each was read from the code behind Bryce's Edit Light window, and lights saved by Bryce read back as new lights do in Bryce (white, intensity 25). Where Bryce saved separate color and intensity records for a light (seen once, on a scene's sun), they match the values read from the light. Light gels and the light radius and shadow ambience values that animations can drive are not covered. **Not rendered** |
 | Picture textures | New in 0.9.0. The picture format was read from Bryce's graphics library: its tutorial pictures and interface art decode with correct colors and readable text, and pictures written here decode back exactly. A picture stored in a scene Bryce itself saved (64 x 64), decoded and written again, matches **byte for byte**, size record included. **Not rendered**, so how `repeat` looks on a surface is unconfirmed |
 | Terrain Editor tools | New in 0.10.0. Read instruction by instruction and checked here for behavior on Bryce's mountain presets. **Not compared with Bryce's editor** on the same terrain, and the drag direction of two-way buttons is a choice made here |
-| Document and render settings | New in 0.11.0. Matched field by field to the code with which Bryce loads them and to its Render Options menu, and the settings of ten saved scenes read correctly. **Changed settings have not been opened in Bryce.** The 360 panorama render type is not covered, and capturing the rendered picture is only measured for the default size |
+| Document and render settings | New in 0.11.0. Matched field by field to the code with which Bryce loads them and to its Render Options menu, and the settings of ten saved scenes read correctly. **Changed settings have not been opened in Bryce**, except the 360 panorama render (0.17.0), which rendered as a panorama. Capturing the rendered picture is only measured for the default size |
 | Camera including bank | Reading matches a real render within 1.7 pixels. Writing and bank **rendered**: a negative bank raises the right end of the horizon |
 | Textures from the `texture` operation | **Rendered** (water ripples, rock color) after the 0.5.1 fix: each texture link needs its type marker |
 | Texture scale and wrapping | New in 0.8.0. Read from Bryce's mapping code: the coordinate is multiplied by the scale, so bigger numbers repeat more often. The 11 wrapping modes follow the order in Bryce's help file, which agrees with what the code computes for each. All of Bryce's own textures read as world space with no offset or rotation. Colors are stored blue first (checked with the wood and desert textures). **No edited texture has been rendered.** Which of the four color sets a given texture draws with depends on how it is built |
@@ -388,6 +468,10 @@ Windows. **Parts of it have not run on Windows yet; see the table.**
 | Movement between keys | **Changed in 0.14.0:** earlier versions moved positions in straight lines, which Bryce does not. Checked against the values Bryce saved at its time marker in the animated scenes on the Bryce CD: all of more than 400 in-between positions agree to within a millionth of a file unit. Straight blending agrees for the field of view, a lamp's brightness, a material color, the sky and sun colors and numbers tested (in one or a few cases each) and 4 of 5 camera angles (the fifth lies outside both of its keys). The sun's direction agrees in both cases. **Object rotation is only partly settled:** it agrees exactly in 3 poses from 2 scenes, but differs by 0.2 to 85 degrees in 3 other scenes, and why is not known. Lamp color and the local origin had no in-between case; the origin uses the position rule because its records are laid out the same way |
 | Camera, sun, sky, material and lamp keys | Written into the records Bryce itself keeps for them (lamp records are built here; where the CD's scenes attach lamp records agrees in all 40 cases). **Keys made here have not been played in Bryce** |
 | Path objects and `follow_path` | The record was read from Bryce's 30 path presets, which all load and can be followed. **Changed in 0.14.0:** the curve between path points was read from Bryce's code. In two CD scenes, objects on Bryce's own path link sit within 0.00002 file units of that curve; the bounding boxes Bryce saved agree with it, including the effect of tension (one box is about 0.003 off on one side). How far along the path Bryce puts a follower agrees to about 0.03% of its length. Continuity and bias were read from code only, with no saved case. **Fixed in 0.15.0:** paths made here were drawn wrongly in Bryce because of a damaged value copied from one preset; the corrected record has not been opened in Bryce |
+| Create palette variants, 2D face | New in 0.17.0. Bryce 3D made one of each in a live session and saved it; the stretch of each variant was read from the scene. Stretched cube, ellipsoid, tuboid and brickoid made here **rendered in Bryce** as expected. Reading scenes Bryce made with these variants now gives their true size (earlier versions reported the plain shape's) |
+| Object Attributes, motion modes | New in 0.17.0. Each switch was set alone in Bryce on a fresh cube (motion modes on four animated cubes), saved and compared. A hidden sphere made here **did not render in Bryce**, as it should. The other switches have not been opened in Bryce. Families are not covered |
+| Torus thickness, light gels | New in 0.17.0. Found the same way (Edit Torus at three values; a red Simple&Fast Texture Gel). A thin torus and a red gel made here **rendered in Bryce** |
+| Edit palette operations (align, randomize, replicate, land, snap, convert) | New in 0.17.0. Built from the existing move, copy and size code, measured on each object's real outline. Distributed, landed and replicated objects **rendered in Bryce** where expected |
 | Linking, tracking, native path link | New in 0.16.0. Read from Mac-saved CD scenes (see [Linking and tracking](#linking-and-tracking)). **Not opened in Bryce** |
 | Frame-by-frame animation | Frames and previews tested here. Rendering a series is tested against a stand-in only |
 | Saving and loading | Save-box detection works on real pictures. The Save As and load steps are **not tried live** |
@@ -654,7 +738,7 @@ word, as a group's does, and the child's flag word at 272 gains `0x4`. A child's
 matrix and centre are measured inside its parent. Tracking is one record
 (`C3dObjTrackList`, id 1): a 12-byte header and 24 bytes a link (follower tag and id,
 target tag and id). It changes only the follower's cached matrix, and sets `0x1000` in the
-word at 268 of ordinary objects. A path rider is a child of the path with `0x800` set in
+word at 268 of ordinary objects (the same bit Bryce 3D sets for Show Origin Handle). A path rider is a child of the path with `0x800` set in
 that word, a track at 488 (`Obj_ePathT`) and no position track.
 
 **Bryce's spline.** Each stretch is a cubic Bezier. Its handles are those of a
@@ -750,11 +834,9 @@ Not everything in Bryce 3D is covered by the file tools:
 
 - Not every Bryce 3D feature can be driven from files. Known gaps: the twist of path
   points; keys on sky switches, texture settings and light settings other than color and
-  intensity; keys on a joined object; Object Attributes options such as locking, hiding
-  and families;
-  adding new 2D faces and slabs; light gels; the 360 panorama render type. Some of these
-  can be reached by clicking through the bridge, which is untried in the Labs. This list
-  may not be complete.
+  intensity; keys on a joined object; families; the 2D Picture Object; Bryce's camera
+  memory dots; the Preferences file; the Deep Texture Editor (see below). Some of these
+  can be reached by clicking through the bridge. This list may not be complete.
 - Object presets saved on a Mac (all 31 in `Rocks&Trees.obp`) cannot be inserted yet, and
   scenes saved on a Mac cannot be read.
 - A procedural texture's noise types, filters and the way its parts are combined cannot

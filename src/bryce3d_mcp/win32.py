@@ -224,8 +224,16 @@ class Win32Backend:
                 return os.path.dirname(path)
         return None
 
+    def _has_area(self, hwnd) -> bool:
+        left, top, right, bottom = self._rect(hwnd)
+        return right > left and bottom > top and not self.user32.IsIconic(hwnd)
+
     def _find_window(self, window_class: str | None = None):
+        # Bryce can keep a second CWinAppl window: empty at -5000, -5000, or
+        # minimized at -32000 while the real one is open. Prefer one that shows.
         found = self._windows()
+        found = [h for h in found if self._has_area(h)] + \
+            [h for h in found if not self._has_area(h)]
         if not found:
             raise BryceNotFound(f"no visible window from {self.exe_name!r}. Start Bryce 3D, "
                                 "or set BRYCE3D_EXE to its executable name.")

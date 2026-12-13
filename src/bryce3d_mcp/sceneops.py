@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 
-from . import heightfield, meshes, motion, picture, presets, terrain, trimesh
-from .br3 import (BOOLEAN_BITS, KINDS, LIGHT_FALLOFFS, LIGHT_SETTINGS, MATERIAL_COLOURS,
+from . import editops, heightfield, meshes, motion, picture, presets, terrain, trimesh
+from .br3 import (BOOLEAN_BITS, KINDS, PALETTE_KINDS, LIGHT_FALLOFFS, LIGHT_SETTINGS, MATERIAL_COLOURS,
                   MATERIAL_VALUES, TEXTURE_MAPPINGS, Br3)
 from .errors import BryceError
 
@@ -100,6 +100,55 @@ OPERATIONS = {
                     "instead of position keys (name and path only, with start, end, "
                     "reverse, curve and duration): the object is joined to the path, so "
                     "moving the path moves its route too."),
+    "align": (("axis",), ("names", "end", "to", "distribute"),
+              "Bryce's Align: line objects up along axis x, y or z by their end min, "
+              "center (default) or max (Bryce's left/right, bottom/top, front/back also "
+              "work), measured on their real outlines. The line is that edge of the "
+              "whole selection unless to names an object or gives a number (Bryce "
+              "units). distribute true spreads them evenly between the outer two."),
+    "randomize": (("names",), ("position", "rotation", "size", "mode", "uniform", "seed"),
+                  "Bryce's Randomize: position is the furthest each object moves per "
+                  "axis (number or [x,y,z]), rotation the most degrees added, size the "
+                  "share the size may change (0.3 gives 70% to 130%; uniform false varies "
+                  "each axis). mode 2d keeps heights and turns only about y (Bryce's 2D "
+                  "Disperse); 3d (default) uses all axes. seed repeats a result."),
+    "replicate": (("name", "count"), ("offset", "rotation", "scale", "scale_offset",
+                                      "name_prefix"),
+                  "Bryce's Multi-Replicate: count copies, each moved by offset (Bryce "
+                  "units), turned by rotation (degrees about the scene's axes) and sized "
+                  "by scale (multiplier) once more than the last. scale_offset true grows "
+                  "the step with the copies (Bryce's Scale Translation)."),
+    "land": ((), ("name", "names", "on", "gap"),
+             "Bryce's Land: drop objects straight down onto the ground (y 0) or the "
+             "highest object below them, or onto the top of the object named on."),
+    "snap": ((), ("name", "names", "grid", "base"),
+             "Snap to Grid: move objects so their centres (bases with base true) sit on "
+             "a grid of grid Bryce units (default 10.24; number or [x,y,z])."),
+    "convert": (("name", "kind"), (),
+                "Bryce's Convert: replace an object with another kind (cube, sphere, "
+                "torus, cylinder, pyramid, cone, disk, plane, mesh/stone, lattice, "
+                "terrain) of the same place, size, turn, boolean role and material. "
+                "The template file must hold the new kind."),
+    "attributes": (("name",), ("hidden", "locked", "show_as_box", "show_origin",
+                               "trajectory", "handles", "tangents", "ribbon",
+                               "align_to_path", "motion"),
+                   "Bryce's Object Attributes box. true/false: hidden (not rendered), "
+                   "locked (cannot be picked or moved in Bryce), show_as_box, show_origin "
+                   "(origin handle); trajectory hidden, selected (default) or always, "
+                   "with true/false handles (default true), tangents, ribbon; "
+                   "align_to_path turns it to face along its motion (Bryce's Align). "
+                   "motion one_shot (default), circular, pendulum or repeat sets how an "
+                   "animated object's keys play past their end (needs keyframes)."),
+    "torus": (("name", "radius"), (),
+              "Bryce's Edit Torus box: radius 1 (a thin ring) to 512 (the hole closes); "
+              "256 is the default."),
+    "light_gel": (("name",), ("preset", "library", "texture", "picture", "material",
+                              "remove"),
+                  "A gel on a light, as Bryce's Edit Light box gives one: the light shines "
+                  "through a material. preset is a material preset (Texture Gels: Bryce "
+                  "copies the chosen material in), texture a procedural texture name for "
+                  "its color, picture an image file (Pict Gels); material then adjusts "
+                  "it (color tints the light). remove true takes the gel off."),
     "sky_preset": (("preset",), ("library",),
                    "Take the sky and sun of one of Bryce's sky presets."),
     "terrain": (("name",), ("operations", "heightmap_path"),
@@ -115,8 +164,8 @@ OPERATIONS = {
                  "height] or one of Bryce's sizes: default 480x360, small 320x240, "
                  "standard 640x480, super_16mm 640x384, cinemascope 640x240, photo "
                  "768x512. antialiasing off, normal or fine_art (slow); optimisation "
-                 "(spatial) off, low or high; render_type normal, mask, distance or "
-                 "altitude. Preview keeps its own size."),
+                 "(spatial) off, low or high; render_type normal, mask, distance, "
+                 "altitude or panorama (Bryce's 360 Panorama Render). Preview keeps its own size."),
     "keyframes": ((), ("name", "keys", "target", "curve", "duration"),
                   "Animate on Bryce's own timeline. target is object (default), camera, "
                   "sun, sky, material or light; object, material and light also need "
@@ -168,6 +217,8 @@ def describe() -> dict:
         "operations": {name: {"required": list(r), "optional": list(o), "help": text}
                        for name, (r, o, text) in OPERATIONS.items()},
         "kinds": list(KINDS),
+        "palette_kinds": {k: f"a {v} shaped as Bryce's {k.replace('_', ' ')} button"
+                          for k, v in PALETTE_KINDS.items()},
         "material_settings": {"colors (#rrggbb)": list(MATERIAL_COLOURS),
                               "numbers (1.0 is 100%)": list(MATERIAL_VALUES)},
         "position": "center of the object in Bryce units [x, y, z]; y is up",
@@ -248,6 +299,14 @@ class _Sources:
 
 def _run(scene: Br3, op: str, fields: dict, sources: _Sources):
     library = sources.library
+    if op in ("align", "randomize", "replicate", "land", "snap", "convert"):
+        return editops.run(scene, op, fields, library)
+    if op == "torus":
+        return scene.set_torus_radius(fields["name"], fields["radius"])
+    if op == "light_gel":
+        return _gel(scene, library, sources, fields)
+    if op == "attributes":
+        return scene.set_attributes(fields.pop("name"), fields)
     if op == "group":
         return scene.group(fields.pop("names"), fields.pop("name", None), library=library,
                            donors=(sources.donor("Boolean Objects.obp"),), **fields)
@@ -350,6 +409,36 @@ def _run(scene: Br3, op: str, fields: dict, sources: _Sources):
     if settings:
         scene.set_sky(settings)
     return {"sky_changed": sorted({**(settings or {}), **(switches or {})})}
+
+
+def _gel(scene: Br3, library: Br3 | None, sources: _Sources, fields: dict) -> dict:
+    name = fields.pop("name")
+    kind, _ = scene.find(name)
+    if not kind.endswith("light"):
+        raise BryceError(f"{name!r} is not a light")
+    if fields.pop("remove", False):
+        if fields:
+            raise BryceError("remove takes no other fields")
+        return scene.remove_light_gel(name, library)
+    material = fields.pop("material", None)
+    if "preset" in fields:
+        found, source = sources.preset("materials", fields)
+        scene.apply_material_preset(name, source, found.key)
+    if "texture" in fields:
+        others = [library, sources.donor("Boolean Objects.obp"),
+                  sources.donor("Tutorial.obp"), sources.donor("Simple&Fast.mat")]
+        scene.set_texture(name, fields.pop("texture"), ["color"], others)
+    if "picture" in fields:
+        path = fields.pop("picture")
+        scene.set_picture(name, picture.load(path), ["color"],
+                          sources=(library, sources.donor("Tutorial.obp")),
+                          label=os.path.splitext(os.path.basename(path))[0])
+    if fields:
+        raise BryceError(f"unknown field(s) {', '.join(sorted(fields))}")
+    if material:
+        scene.set_material(name, material, library)
+    scene.mark_light_gel(name, True)
+    return scene.describe(*scene.find(name))
 
 
 def _follow(scene: Br3, library: Br3 | None, sources: _Sources, fields: dict) -> dict:

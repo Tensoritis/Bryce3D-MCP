@@ -254,3 +254,13 @@ def picture_donor() -> bytes:
     struct.pack_into("<2I", texture, 500, 1, stored)
     b.record("CPictTexture", texture, "old")
     return b.build([])
+
+
+def torus_scene(tube=1.0) -> bytes:
+    """A torus as Bryce 3D saves one: a 1, then the tube and ring radii (adding up
+    to 4) after the object header."""
+    b = Builder()
+    body = bytearray(668)
+    struct.pack_into("<I2d", body, 640, 1, tube, 4.0 - tube)
+    torus = b.solid("C3dTorusType", "Torus 1", (0, 1, 0), payload=body)
+    return b.build([("toru3dob", torus)])
