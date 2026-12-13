@@ -39,6 +39,9 @@ _HF_MEMORY = 208        # heights in HF_eHFMem, big-endian
 # Copies kept inside the camera and sun records themselves.
 _CAMERA_MATRIX, _CAMERA_TRANSLATION = 380, 452    # 3x3 doubles, then 3 doubles
 _CAMERA_ANGLES, _CAMERA_FOV = 644, 724            # pitch, heading, bank; field of view
+_CAMERA_PAN = 748       # 2D projection: pan x, pan y (picture widths), zoom x, zoom y
+_CAMERA_PAN_SLOTS = {"Cam_ePanX": 792, "Cam_ePanY": 796, "Cam_eZoomX": 800,
+                     "Cam_eZoomY": 804}
 _CAMERA_OFFSET = 356                              # 3 doubles turned by the matrix
 _LIGHT_CLASSES = ("C3dSphereLight", "C3dConeLight", "C3dPyrLightType", "C3dCubeLight")
 _SUN_VECTOR = 860
@@ -49,6 +52,9 @@ _OFFSET, _MATRIX, _TRANSLATION = 356, 380, 452     # same cache layout as camera
 # stretched and squashed palette variants keep their stretch here.
 _BASE_MATRIX = 284
 _TORUS_RADII = 644      # after a 1 at 640: tube and ring radius (doubles), summing to 4
+_TORUS_TRACKS = (("tube", "Tor_eMinorRad", 660), ("ring", "Tor_eMajorRad", 664))
+_HF_CLIP = 720          # terrain clipping, low and high (doubles, 0-1 of its height)
+_HF_CLIP_TRACKS = (("clip_low", "HF_eClipMin", 764), ("clip_high", "HF_eClipMax", 768))
 _BASE_SCALE = {"cube": 2.0, "pyramid": 2.0, "sphere": 1.0, "cylinder": 1.0, "cone": 1.0,
                "disk": 1.0, "plane": 1.0, "2d_face": 1.0, "slab": 1.0}
 # Where the sky and sun records cache each setting, confirmed by comparing a scene
@@ -281,6 +287,24 @@ def _mac_list(payload: bytes) -> bool:
 
 def _tag(raw: bytes) -> str:
     return raw[::-1].decode("latin-1")
+
+
+def _projection_zoom(scale, label: str) -> float:
+    """Bryce's Scale %, shown in its Camera & 2D Projection box, is 100 divided by
+    the zoom it stores: 200 doubles the picture, 50 halves it."""
+    scale = _number(scale, label)
+    if not 1 <= scale <= 10000:
+        raise BryceError(f"{label} is a percentage from 1 to 10000 (100 = unchanged)")
+    return 100.0 / scale
+
+
+def _clip_pair(value, label: str) -> tuple[float, float]:
+    if not (isinstance(value, (list, tuple)) and len(value) == 2):
+        raise BryceError(f"{label} is [low, high], each 0 to 1 of the terrain's height")
+    low, high = (_number(v, label) for v in value)
+    if not 0 <= low < high <= 1:
+        raise BryceError(f"{label} needs 0 <= low < high <= 1")
+    return low, high
 
 
 def _triple(value, label: str) -> tuple[float, float, float]:
@@ -1352,13 +1376,28 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                     "pitch": round(-math.degrees(v[0]), 2) + 0.0,
                     "bank": round(math.degrees(v[2]), 2) + 0.0}
 
-        def make(name, class_name, number, cache, show):
+        def make(name, class_name, number, cache, show, slot=None):
             return settings_anim.Channel(name, class_name, owners, _VALUE, "d", number,
-                                         cache, show, mirrors=mirrors)
-        return [make("position", "Obj_ePosition", 3, position,
-                     lambda v: [round(n * UNIT, 3) + 0.0 for n in v]),
-                make("orientation", "Cam_eCraOrient", 3, orientation, angles),
-                make("fov", "Cam_eFOV", 1, fov, lambda v: round(math.degrees(v[0]), 2))]
+                                         cache, show, slot=slot, mirrors=mirrors)
+
+        def projection(i):
+            def cache(key, v):
+                self._write(key, _CAMERA_PAN + 8 * i, struct.pack("<d", *v))
+            return cache
+        found = [make("position", "Obj_ePosition", 3, position,
+                      lambda v: [round(n * UNIT, 3) + 0.0 for n in v]),
+                 make("orientation", "Cam_eCraOrient", 3, orientation, angles),
+                 make("fov", "Cam_eFOV", 1, fov, lambda v: round(math.degrees(v[0]), 2))]
+        if len(self._payload(owners[0])) >= _CAMERA_PAN + 32:
+            for i, (name, track) in enumerate((("pan_x", "Cam_ePanX"),
+                                               ("pan_y", "Cam_ePanY"),
+                                               ("zoom_x", "Cam_eZoomX"),
+                                               ("zoom_y", "Cam_eZoomY"))):
+                show = ((lambda v: round(v[0], 4) + 0.0) if i < 2
+                        else (lambda v: round(100 / v[0], 2) if v[0] else None))
+                found.append(make(name, track, 1, projection(i), show,
+                                  _CAMERA_PAN_SLOTS[track]))
+        return found
 
     def _sun_channels(self) -> list:
         owner = self._first("C3dSunLight")
@@ -1517,6 +1556,9 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                     yield "texture", self._name(ref), self._texture_channels(sorted(set(textures)))
             if ref[0].endswith(("Light", "LightType")):
                 yield "light", self._name(ref), self._light_channels(ref)
+            shape = [c for c in self._shape_channels(ref) if self._linked(ref, c.class_name)]
+            if shape:
+                yield "shape", self._name(ref), shape
 
     def _target_channels(self, target: str, name: str | None, fields=None):
         """(channels by name, object ref or None) for one keyframes target."""
@@ -1533,6 +1575,11 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                 if not kind.endswith("light"):
                     raise BryceError(f"{name!r} is not a light")
                 channels = self._light_channels(ref)
+            elif target == "shape":
+                channels = self._shape_channels(ref)
+                if not channels:
+                    raise BryceError(f"{name!r} is not a torus or terrain; shape keys are "
+                                     "a torus's radius and a terrain's clip")
             elif target == "texture":
                 owners = self._texture_owners(name)
                 if not owners:
@@ -1581,6 +1628,19 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                     fields = {**fields, "edge_softness": None}
         elif target == "texture":
             present = self._texture_present(self._texture_owners(name))
+        elif target == "shape":
+            ref = self.find(name)[1]
+            torus = ref[0] == "C3dTorusType"
+            payload = self._payload(ref)
+            at = _TORUS_RADII if torus else _HF_CLIP
+            present = {c: struct.unpack_from("<d", payload, at + 8 * i)
+                       for i, c in enumerate(channels)}
+            fields = {"radius": None} if torus else {"clip": None}
+        elif target == "camera" and "pan_x" in channels:
+            payload = self._payload(channels["pan_x"].owners[0])
+            ref = None
+            present = {c: struct.unpack_from("<d", payload, _CAMERA_PAN + 8 * i)
+                       for i, c in enumerate(("pan_x", "pan_y", "zoom_x", "zoom_y"))}
         else:
             ref = None
 
@@ -1600,6 +1660,14 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                 if len(both) != 2:
                     raise BryceError("edge_softness is one number or [x, y]")
                 values.update({"edge_softness_x": both[0], "edge_softness_y": both[1]})
+            if "radius" in values and target == "shape":
+                radius = _number(values.pop("radius"), f"key {number} radius")
+                if not 1 <= radius <= 512:
+                    raise BryceError("radius runs from 1 (thin ring) to 512 (no hole)")
+                values.update({"tube": radius / 256, "ring": 4.0 - radius / 256})
+            if "clip" in values and target == "shape":
+                values.update(zip(("clip_low", "clip_high"),
+                                  _clip_pair(values.pop("clip"), f"key {number} clip")))
             if not values:
                 raise BryceError(f"key {number} sets nothing")
             slot = by_frame.setdefault(frame, {})
@@ -1611,6 +1679,12 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         if target == "material":
             self._follow_with_ambient(name, by_frame)
         named = {fields.get(k) or k for values in by_frame.values() for k in values}
+        if target == "camera":
+            for a, b in (("pan_x", "pan_y"), ("zoom_x", "zoom_y")):
+                if a in named:
+                    if b not in channels:
+                        raise BryceError("this scene's camera has no 2D projection tracks")
+                    named.add(b)
         if isinstance(curve, dict):
             stray = sorted(set(curve) - set(channels))
             if stray:
@@ -1629,7 +1703,7 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             self.set_camera()          # fold away offsets and align both cameras
         for channel_name in named:
             if self._channel_record(channels[channel_name]) is None:
-                value = (present[channel_name] if target in ("light", "texture")
+                value = (present[channel_name] if channel_name in present
                          else self._stored_setting(channels[channel_name]))
                 self._seed_track(channels[channel_name], library, value)
         channels = self._target_channels(target, name)
@@ -1713,6 +1787,19 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                 if not 1 <= fov <= 170:
                     raise BryceError("fov must be 1-170 degrees")
                 entries.setdefault("fov", []).append((frame / fps, (math.radians(fov),)))
+            if "pan" in item:
+                pan = item["pan"]
+                if not (isinstance(pan, (list, tuple)) and len(pan) == 2):
+                    raise BryceError(f"frame {frame} pan is [x, y]")
+                for axis, value in zip("xy", pan):
+                    value = _number(value, f"frame {frame} pan")
+                    if abs(value) > 100:
+                        raise BryceError("pan must be within 100 picture widths")
+                    entries.setdefault(f"pan_{axis}", []).append((frame / fps, (value,)))
+            if "scale" in item:
+                zoom = _projection_zoom(item["scale"], f"frame {frame} scale")
+                for axis in "xy":
+                    entries.setdefault(f"zoom_{axis}", []).append((frame / fps, (zoom,)))
 
         # Heading, pitch and bank share one track: a key that leaves one out keeps
         # it from the key before.
@@ -2161,9 +2248,55 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
         if not 1 <= radius <= 512:
             raise BryceError("radius runs from 1 (thin ring) to 512 (no hole); 256 is "
                              "Bryce's default")
+        self._refuse_animated_settings(self._shape_channels(key), f"{name}'s radius")
         tube = radius / 256
+        for (_, track, _), value in zip(_TORUS_TRACKS, (tube, 4.0 - tube)):
+            if self._linked(key, track) is not None:      # Bryce reads these on load
+                self._set_vector(key, track, [value])
         self._write(key, _TORUS_RADII, struct.pack("<2d", tube, 4.0 - tube))
         return self.describe(kind, key)
+
+    def terrain_clip(self, key: Ref) -> list | None:
+        """The Terrain Editor's clipping bracket: [low, high], 0 to 1 of the
+        terrain's height. Bryce leaves out what lies below low or above high."""
+        if key[0] != "C3dHeightField":
+            return None
+        payload = self._payload(key)
+        if len(payload) < _HF_CLIP + 16:
+            return None
+        return [round(v, 4) + 0.0 for v in struct.unpack_from("<2d", payload, _HF_CLIP)]
+
+    def set_terrain_clip(self, name: str, clip) -> dict:
+        kind, key = self.find(name)
+        if self.terrain_clip(key) is None:
+            raise BryceError(f"{name!r} is not a terrain")
+        low, high = _clip_pair(clip, "clip")
+        self._refuse_animated_settings(self._shape_channels(key), f"{name}'s clipping")
+        for (_, track, _), value in zip(_HF_CLIP_TRACKS, (low, high)):
+            if self._linked(key, track) is not None:
+                self._set_vector(key, track, [value])
+        self._write(key, _HF_CLIP, struct.pack("<2d", low, high))
+        return {"name": name, "clip": self.terrain_clip(key)}
+
+    def _shape_channels(self, ref: Ref) -> list:
+        """Keyable shape settings: a torus's radius, a terrain's clipping."""
+        if ref[0] == "C3dTorusType" and len(self._payload(ref)) >= 668:
+            cache, tracks = _TORUS_RADII, _TORUS_TRACKS
+            show = None                          # both report the Radius, 1-512
+        elif ref[0] == "C3dHeightField" and self.terrain_clip(ref) is not None:
+            cache, tracks = _HF_CLIP, _HF_CLIP_TRACKS
+            show = lambda v: round(v[0], 4) + 0.0
+        else:
+            return []
+        out = []
+        for i, (label, track, slot) in enumerate(tracks):
+            def write(key, v, at=cache + 8 * i):
+                self._write(key, at, struct.pack("<d", *v))
+            shown = show or (lambda v, ring=i: round(((4.0 - v[0]) if ring else v[0])
+                                                     * 256, 3))
+            out.append(settings_anim.Channel(label, track, [ref], _VALUE, "d", 1, write,
+                                             shown, slot))
+        return out
 
     def _local_extent(self, kind: str, key: Ref) -> list[float]:
         """How big an object is in its own space: what its scale multiplies."""
@@ -3113,14 +3246,21 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
                      + translation[axis]) * UNIT for axis in range(3)]
         pitch, heading, bank = struct.unpack_from("<3d", payload, _CAMERA_ANGLES)
         fov = struct.unpack_from("<d", payload, _CAMERA_FOV)[0]
-        return {"position": [round(v, 3) + 0.0 for v in position],
-                "heading": round(math.degrees(heading) % 360, 2),
-                "pitch": round(-math.degrees(pitch), 2) + 0.0,
-                "bank": round(math.degrees(bank), 2),
-                "fov": round(math.degrees(fov), 2)}
+        found = {"position": [round(v, 3) + 0.0 for v in position],
+                 "heading": round(math.degrees(heading) % 360, 2),
+                 "pitch": round(-math.degrees(pitch), 2) + 0.0,
+                 "bank": round(math.degrees(bank), 2),
+                 "fov": round(math.degrees(fov), 2)}
+        if len(payload) >= _CAMERA_PAN + 32:
+            pan_x, pan_y, zoom_x, zoom_y = struct.unpack_from("<4d", payload, _CAMERA_PAN)
+            if (pan_x, pan_y) != (0.0, 0.0):
+                found["pan"] = [round(pan_x, 4) + 0.0, round(pan_y, 4) + 0.0]
+            if zoom_x != 1.0 and zoom_x > 0:
+                found["scale"] = round(100 / zoom_x, 2)
+        return found
 
     def set_camera(self, position=None, heading=None, pitch=None, fov=None,
-                   look_at=None, bank=None) -> dict:
+                   look_at=None, bank=None, pan=None, scale=None) -> dict:
         """Move both the Director's View and the Camera View, so the render is the
         same whichever of the two Bryce is showing. Anything not given is taken from
         the Director's View."""
@@ -3164,7 +3304,33 @@ class Br3(settings_anim.SettingAnimation, motion.PathObjects, links.Links,
             self._write(key, _CAMERA_TRANSLATION, struct.pack("<3d", *stored))
             self._write(key, _CAMERA_ANGLES, struct.pack("<3d", tilt, turn, roll))
             self._write(key, _CAMERA_FOV, struct.pack("<d", lens))
+        if pan is not None or scale is not None:
+            self._set_projection(keys, pan, scale)
         return self.camera()
+
+    def _set_projection(self, keys, pan, scale) -> None:
+        """The 2D Projection of Bryce's Camera & 2D Projection box: shifting and
+        scaling the finished picture. Kept in the camera's four Cam_ePan/Zoom tracks
+        and copied into each view's record."""
+        values = {}
+        if pan is not None:
+            if not (isinstance(pan, (list, tuple)) and len(pan) == 2):
+                raise BryceError("pan is [x, y], in picture widths and heights")
+            pan = [_number(v, "pan") for v in pan]
+            if max(map(abs, pan)) > 100:
+                raise BryceError("pan must be within 100 picture widths")
+            values.update({0: pan[0], 1: pan[1]})
+        if scale is not None:
+            zoom = _projection_zoom(scale, "scale")
+            values.update({2: zoom, 3: zoom})
+        tracks = ("Cam_ePanX", "Cam_ePanY", "Cam_eZoomX", "Cam_eZoomY")
+        for key in keys:
+            if len(self._payload(key)) < _CAMERA_PAN + 32:
+                raise BryceError("this scene's camera has no 2D projection")
+            for i, value in values.items():
+                if self._linked(key, tracks[i]) is not None:
+                    self._set_vector(key, tracks[i], [value])
+                self._write(key, _CAMERA_PAN + 8 * i, struct.pack("<d", value))
 
     def summary(self) -> dict:
         result = {"objects": self.objects(), "camera": self.camera(), "sun": self.sun()}

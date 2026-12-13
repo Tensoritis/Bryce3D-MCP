@@ -75,16 +75,16 @@ applies completely or writes nothing.
 | `picture` | **Your own picture** (PNG, JPEG...) on an object, stored inside the scene, up to 1024 pixels a side. Choose the `channels` (color and ambient color by default), how often it tiles (`repeat`) and the wrapping `mapping`. The first picture is built from one in Bryce's `Tutorial.obp` preset file, so `BRYCE3D_INSTALL` must be found |
 | `sky_preset` | The sky and sun of one of Bryce's 42 sky presets |
 | `light` (a field of `add`, `set`, `duplicate`) | A light's `color`, `intensity` (0 to 100, as in Bryce's Edit Light box; new lights have 25), `falloff` (`linear`, `squared`, `none`), `edge_softness` for spot, square spot and parallel lights, and true/false `casts_shadows`, `infinite` and `visible` |
-| `terrain` | Reshape a terrain from its own heights or any picture, using the terrain operations below |
+| `terrain` | Reshape a terrain from its own heights or any picture, using the terrain operations below; `clip` [low, high] is the Terrain Editor's clipping bracket (0 to 1 of its height) |
 | `mesh` | A **new 3D shape** written straight into the scene: `extrude` an outline, `lathe` a profile, `custom` points and faces, or an `obj` file. Edges sharper than `smooth_angle` (40) stay crisp |
 | `texture_scale` | Multiply a procedural texture's three scale numbers. They count how often the pattern repeats, so 2 makes it half as big |
 | `texture_edit` | How a procedural texture wraps (`mapping`: object_space, world_space, parametric, parametric_scaled, world_top, spherical, cylindrical, reflection_map, random, object_top, object_front), its `scale`, `offset` and `rotation`, and its colors: `replace_colors` swaps one color for another, `color_sets` sets any of its four sets of three |
-| `keyframes` | **Animate on Bryce's own timeline**: objects, the camera, sun, sky, materials, lamps (color, intensity, edge softness) and the placement of procedural textures (scale, offset, rotation), with a `curve` that shapes the timing (see [Animation](#animation)) |
+| `keyframes` | **Animate on Bryce's own timeline**: objects, the camera, sun, sky, materials, lamps (color, intensity, edge softness), the placement of procedural textures (scale, offset, rotation), a torus's radius and a terrain's clipping, with a `curve` that shapes the timing (see [Animation](#animation)) |
 | `deep_texture` | What Bryce's Deep Texture Editor does: 1 to 3 components and how they blend (19 blend modes), and for each component its noise (27 types, 13 modes, octaves, 1D/2D/3D, direction, frequency), phase, filter (14 types with a, b, c), color mode (17), RGB or HLS, three colors and outputs (color, alpha, bump); the combination's phase, filter, color mode and colors |
 | `path` | A new Bryce path object through your points, open or closed |
 | `follow_path` | Move an object or the camera along a path: one in the scene, one of Bryce's 30, or a list of points |
 | `time_marker` | Move Bryce's time marker, so the scene opens, previews and renders at that moment |
-| `camera` | Position, heading, pitch or `look_at`, `bank` (tilt: positive drops the right end of the horizon), field of view |
+| `camera` | Position, heading, pitch or `look_at`, `bank` (tilt: positive drops the right end of the horizon), field of view, and the 2D Projection: `pan` [x, y] in picture widths and heights (Bryce's Pan H and Pan V; positive x moves the picture right, positive y down) and `scale` (Bryce's Scale %, 100 unchanged) |
 | `sun` | Azimuth (relative to the camera: 0 ahead, 90 right, 180 behind), altitude, colors |
 | `sky` | `settings`: single sky values by name, including the moon phase (`MoonPhAng`, `MoonPhTA`, `MoonPhES`, `MoonPhHard`). `switches`: the sky mode (`soft`, `darker`, `custom`, `off`), `volumetric` (`off`, `rough`, `fine`) and true/false for stratus and cumulus clouds, cloud shadows, linked or fixed clouds, sun linked to view, haze and fog blended with the sun, rainbow and secondary rainbow, halo rings, illusion, moon image and phase, stars and comets |
 
@@ -169,11 +169,13 @@ change and render in Bryce:
 | `target` | Settings a key may set |
 | --- | --- |
 | `object` (default, with `name`) | `position`, `rotation`, `scale` |
-| `camera` | `position`, `heading`, `pitch`, `bank`, `look_at`, `fov`. Heading, pitch and bank share one Bryce track. Headings are taken literally (0 to 360 is one full turn); `look_at` turns the short way |
+| `camera` | `position`, `heading`, `pitch`, `bank`, `look_at`, `fov`, `pan`, `scale`. Heading, pitch and bank share one Bryce track. Headings are taken literally (0 to 360 is one full turn); `look_at` turns the short way |
 | `sun` | `azimuth`, `altitude`, `disc_color`, `halo_color` |
 | `sky` | Bryce's sky values by name, the same ones the `sky` operation takes. On/off switches cannot be keyed |
 | `material` (with `name`) | `color`, `ambient_color`, `diffuse`, `ambient`, `transparency`, `reflection`, `bump` and the other material numbers and colors |
-| `light` (with `name`) | `color`, `intensity`. Bryce had saved no such records on its lamps in the scenes seen, so they are built here |
+| `light` (with `name`) | `color`, `intensity`, `edge_softness` (0-100; [x, y] for square spot and parallel lights). Bryce had saved no such records on its lamps in the scenes seen, so they are built here |
+| `texture` (with `name`) | `scale`, `offset`, `rotation` of the object's procedural textures |
+| `shape` (with `name`) | A torus's `radius` (1-512) or a terrain's `clip` [low, high] |
 
 A scene saved by Bryce already holds these records with one key each, so use a scene or
 template that came from your Bryce.
@@ -439,7 +441,7 @@ minutes), the rest took seconds to two minutes.
 
 ## Status - read this first
 
-Version 0.19.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
+Version 0.20.0. The Python code has automated tests, run on Linux. The bridge DLL is tested
 in a harness that loads your real `Bryce 3D.exe` and `Axiom.dll` on Linux with stand-ins for
 Windows. **Parts of it have not run on Windows yet; see the table.**
 
@@ -472,6 +474,7 @@ Windows. **Parts of it have not run on Windows yet; see the table.**
 | Create palette variants, 2D face | New in 0.18.0. Bryce 3D made one of each in a live session and saved it; the stretch of each variant was read from the scene. Stretched cube, ellipsoid, tuboid and brickoid made here **rendered in Bryce** as expected. Reading scenes Bryce made with these variants now gives their true size (earlier versions reported the plain shape's) |
 | Object Attributes, motion modes | New in 0.18.0. Each switch was set alone in Bryce on a fresh cube (motion modes on four animated cubes), saved and compared. A hidden sphere made here **did not render in Bryce**, as it should. The other switches have not been opened in Bryce. Families are not covered |
 | Torus thickness, light gels | New in 0.18.0. Found the same way (Edit Torus at three values; a red Simple&Fast Texture Gel). A thin torus and a red gel made here **rendered in Bryce** |
+| Camera 2D Projection, torus radius and terrain clipping keys | New in 0.20.0. Pan and scale were set in a scene and Bryce's Camera & 2D Projection box showed them (Pan H 144, Pan V -72, Scale 58.82% for 0.3, -0.2 and a zoom of 1.7). Pan and scale, torus radius and terrain clipping, each set and keyed, **rendered in Bryce** as expected at both ends of the animation, and Bryce kept every new key when it opened and re-saved the scenes |
 | Deep Texture Editor, texture and edge-softness keys | New in 0.19.0. Each Deep Texture Editor control was changed alone in Bryce, saved and compared; a record with everything Bryce works out for itself zeroed came back identical, so only the settings are written. A two-component texture made here **rendered in Bryce**, and Bryce's editor showed the values written. Texture scale and rotation keys and spotlight softness keys **rendered in Bryce** at their end frame and survived Bryce opening and saving the scene |
 | Edit palette operations (align, randomize, replicate, land, snap, convert) | New in 0.18.0. Built from the existing move, copy and size code, measured on each object's real outline. Distributed, landed and replicated objects **rendered in Bryce** where expected |
 | Linking, tracking, native path link | New in 0.16.0. Read from Mac-saved CD scenes (see [Linking and tracking](#linking-and-tracking)). **Not opened in Bryce** |
@@ -837,8 +840,9 @@ Not everything in Bryce 3D is covered by the file tools:
 - Not every Bryce 3D feature can be driven from files. New in 0.19.0: the Deep Texture
   Editor (deep_texture op), keys on texture placement and on light edge softness. Bryce
   itself keeps no tracks for the sky's on/off switches or a texture's noise and colors,
-  so those cannot be keyed in Bryce either. Not covered: the camera's 2D pan and zoom,
-  keys on torus thickness and terrain clipping. New in 0.18.0: families and family colours (attributes op),
+  so those cannot be keyed in Bryce either. New in 0.20.0: the camera's 2D pan and
+  scale (set and keyed), keys on torus radius, and terrain clipping (set and keyed).
+  New in 0.18.0: families and family colours (attributes op),
   Pict Objects (pict_object op), camera memory dots (memory_dot op), keys on joined
   objects, Bryce's Preferences box (bryce_preferences tool) and Mac-saved scenes
   (br3_resave_in_bryce tool, which has Bryce re-save them the Windows way). Some of these

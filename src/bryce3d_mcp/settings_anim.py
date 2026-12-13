@@ -16,7 +16,7 @@ from . import curve as curves
 from . import keyframes
 from .errors import BryceError
 
-TARGETS = ("object", "camera", "sun", "sky", "material", "light", "texture")
+TARGETS = ("object", "camera", "sun", "sky", "material", "light", "texture", "shape")
 # Where a track's number sits in its owner's record.
 _MATERIAL_ORDER = (
     "Mat_eDiffuseC", "Mat_eAmbientC", "Mat_eSpecularC", "Mat_eSpecExp", "Mat_eTransC",
@@ -28,7 +28,8 @@ LIGHT_SLOTS = {"Light_C": 688, "Light_Int": 692}
 
 # The fields a key may name, and the track ("channel") each belongs to.
 CAMERA_FIELDS = {"position": "position", "heading": "orientation", "pitch": "orientation",
-                 "bank": "orientation", "look_at": "orientation", "fov": "fov"}
+                 "bank": "orientation", "look_at": "orientation", "fov": "fov",
+                 "pan": "pan_x", "scale": "zoom_x"}
 SUN_FIELDS = {"azimuth": "direction", "altitude": "direction",
               "disc_color": "disc_color", "halo_color": "halo_color"}
 
@@ -178,6 +179,8 @@ class SettingAnimation:
             first = next((i for i, n in enumerate(names)
                           if n.startswith("Mat_") or n == "C3dBaseMaterial"), len(names))
             return names[:first]
+        if class_name.startswith("Tor_"):         # a Bryce-saved torus lists them after
+            return names[:names.index(owner_class) + 1]
         first_owner = next((i for i, n in enumerate(names) if n.endswith(("Light", "LightType"))),
                            names.index(owner_class))
         return names[:first_owner]

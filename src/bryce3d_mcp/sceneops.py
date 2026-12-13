@@ -180,13 +180,21 @@ OPERATIONS = {
                   "it (color tints the light). remove true takes the gel off."),
     "sky_preset": (("preset",), ("library",),
                    "Take the sky and sun of one of Bryce's sky presets."),
-    "terrain": (("name",), ("operations", "heightmap_path"),
+    "terrain": (("name",), ("operations", "heightmap_path", "clip"),
                 "Reshape a terrain object: start from its heights or a picture, then apply "
-                "terrain_operations."),
-    "camera": ((), ("position", "heading", "pitch", "bank", "look_at", "fov"),
+                "terrain_operations. clip [low, high] is the Terrain Editor's clipping "
+                "bracket, 0 to 1 of the terrain's height: Bryce leaves out the parts "
+                "below low and above high (keyable with keyframes target shape)."),
+    "camera": ((), ("position", "heading", "pitch", "bank", "look_at", "fov", "pan",
+                    "scale"),
                "Move or aim the render camera. heading 0 looks along +z, 90 along +x; "
                "pitch is positive upwards; bank tilts the picture (positive makes the "
-               "horizon drop on the right); fov is in degrees across the picture's diagonal."),
+               "horizon drop on the right); fov is in degrees across the picture's diagonal. "
+               "pan [x, y] and scale are the 2D Projection of Bryce's Camera & 2D "
+               "Projection box, which shift and scale the finished picture: pan is in "
+               "picture widths and heights (Bryce shows Pan H = x times the picture width "
+               "in pixels, Pan V = y times its height), scale is Bryce's Scale % (100 "
+               "unchanged, 50 half size)."),
     "memory_dot": (("dot",), ("action", "view", "position", "heading", "pitch", "bank",
                               "look_at", "fov"),
                    "Bryce's memory dots, the seven saved camera views under the top "
@@ -205,20 +213,24 @@ OPERATIONS = {
                  "altitude or panorama (Bryce's 360 Panorama Render). Preview keeps its own size."),
     "keyframes": ((), ("name", "keys", "target", "curve", "duration", "in_parent"),
                   "Animate on Bryce's own timeline. target is object (default), camera, "
-                  "sun, sky, material, light or texture; object, material, light and "
-                  "texture also need name. keys is a list like "
+                  "sun, sky, material, light, texture or shape; all but camera, sun and "
+                  "sky also need name. keys is a list like "
                   '[{"frame": 0, "position": [x,y,z]}, {"time": 2, "position": [...]}], '
                   "each with frame or time (seconds) and settings: object - position, "
                   "rotation (degrees), scale; camera - position, heading, pitch, bank, "
-                  "look_at, fov; sun - azimuth, altitude, disc_color, halo_color; sky - "
+                  "look_at, fov, pan, scale (as in camera); sun - azimuth, altitude, "
+                  "disc_color, halo_color; sky - "
                   "the names br3_info lists under sky; material - the set_material "
                   "names; light - color, intensity (0-100), edge_softness (0-100, or "
                   "[x, y] for square spot and parallel lights); texture (the object's "
                   "procedural textures, placed as texture_edit places them) - scale, "
-                  "offset, rotation. Sky on/off switches have no tracks in Bryce, so "
+                  "offset, rotation; shape - radius (a torus's Radius, 1-512, as in the "
+                  "torus op) or clip ([low, high] of a terrain, as in the terrain op). "
+                  "Sky on/off switches have no tracks in Bryce, so "
                   "they cannot be keyed. It replaces the keys of the "
                   "channels it names (heading, pitch, bank and look_at are one channel, "
-                  "orientation; azimuth and altitude are direction); a channel given "
+                  "orientation; azimuth and altitude are direction; pan and scale are "
+                  "pan_x/pan_y and zoom_x/zoom_y); a channel given "
                   "only once stops being animated. Camera headings are used as written, "
                   "so 0 to 360 is a full turn; look_at turns the short way. For an "
                   "object spin, put keys less than 180 degrees apart. duration "
@@ -459,6 +471,11 @@ def _run(scene: Br3, op: str, fields: dict, sources: _Sources):
         return {"deleted": fields["name"]}
     if op == "terrain":
         name = fields["name"]
+        clipped = (scene.set_terrain_clip(name, fields["clip"])["clip"]
+                   if "clip" in fields else None)
+        if clipped is not None and not ("operations" in fields
+                                         or "heightmap_path" in fields):
+            return {"terrain": name, "clip": clipped}
         size, values = scene.terrain_heights(name)
         grid = [v / heightfield.FULL for v in values]
         if "heightmap_path" in fields:
